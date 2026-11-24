@@ -28,6 +28,10 @@ namespace FrosthavenLan {
   const BindingFlags All=BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Static|BindingFlags.Instance;
   static object Prop(string n) { return Net.GetProperty(n,All).GetValue(null,null); }
   static FieldInfo Backend { get { return Net.GetField("_backend",All); } }
+  static bool IsLanHost(){
+   var backend=Backend.GetValue(null);
+   return patchesReady&&Enet.IsInstanceOfType(backend)&&Running(backend)&&(bool)Prop("IsHost");
+  }
   static void ValidateNetworkContract(){
    var contract=Game.GetType("FFSNet.Backend.INetworkBackend",true);
    if(Backend==null||!Backend.IsStatic||Backend.FieldType!=contract||!contract.IsAssignableFrom(Enet)||!contract.IsAssignableFrom(Eos)||!typeof(IDisposable).IsAssignableFrom(Enet))throw new NotSupportedException("Unsupported network backend contract");
@@ -65,6 +69,7 @@ namespace FrosthavenLan {
     harmony.Patch(AccessTools.Method(ui,"AwakeInit"),postfix:new HarmonyMethod(typeof(Payload),"InputPatch"));
     LanChannels.Install(harmony,join);
     LanAvatarQuality.Install(harmony,avatar);
+    LanLootConfirmation.Install(harmony,Game,IsLanHost,DiagnosticTrace.Write);
     LanUi.Install(harmony);LanText.Install(harmony);
     // Install the pump last so a failed compatibility check cannot switch the
     // backend on the game thread while a partial patch set is being rolled back.
