@@ -1,0 +1,332 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection.Emit;
+using System.Runtime.CompilerServices;
+using FrosthavenLan;
+using HarmonyLib;
+using FHGUI;
+using FHGUI.Modules;
+using FHGUI.States;
+using FHRL;
+using Result=FHRL.MultiplayerGameController.Result;
+
+namespace FHRL {
+ public class MultiplayerGameState {
+  public string ReadyCheckID;
+  public readonly List<Player> Players=new List<Player>{new Player(),new Player()};
+  public class Player {
+   public bool Ready;
+   public bool IsParticipant=true;
+  }
+ }
+ public class MultiplayerGameController {
+  public class Result {}
+ }
+}
+
+public sealed class ButtonEvent {
+ public Action Listener;
+ public void Invoke(){Listener();}
+}
+
+public sealed class FHButton {
+ public bool Active=true;
+ public bool interactable { get; set; }
+ public ButtonEvent onClick { get; private set; }
+ public FHButton(){interactable=true;onClick=new ButtonEvent();}
+ public bool IsActive(){return Active;}
+ public bool IsInteractable(){return interactable;}
+ public void UserClick(){if(IsActive()&&IsInteractable())onClick.Invoke();}
+}
+
+namespace FHGUI.Modules {
+ public sealed class UIDistributionCell {
+  public sealed class Params {
+   public bool Enabled, IsEmpty, IsDone;
+   public Action<int> OnChange;
+  }
+  public Params Data { get; set; }
+  public bool HasAnyValidAction(){return true;}
+ }
+
+ public sealed class DistributionModule {
+  public sealed class Params { public Action OnDone, OnCancel; }
+  public Params Data { get; private set; }
+  public readonly FHButton DoneButton=new FHButton(), CancelButton=new FHButton();
+  public readonly List<UIDistributionCell> Cells=new List<UIDistributionCell>();
+  public UIDistributionCell[] GetComponentsInChildren(Type type,bool includeInactive){return Cells.ToArray();}
+  public DistributionModule(Action done){
+   Data=new Params{OnDone=done};
+   DoneButton.onClick.Listener=()=>Data.OnDone();
+  }
+ }
+
+ public sealed class OutpostEventModule {
+  public sealed class Option { public uint ID; }
+  public sealed class Params { public readonly List<Option> Options=new List<Option>(); }
+  public Params Data { get; private set; }
+  public readonly List<FHButton> m_Buttons=new List<FHButton>();
+  public readonly FHButton m_ProceedButton=new FHButton();
+  public Action OnDone;
+  public OutpostEventModule(Action done){
+   Data=new Params();
+   OnDone=done;
+   m_ProceedButton.onClick.Listener=()=>{OnDone();m_ProceedButton.interactable=false;};
+  }
+ }
+}
+
+namespace FHGUI {
+ public class FHMapView {
+  public bool IsSoloGame { get; set; }
+  public bool IsPartyLeader { get; set; }
+  public FHMapViewState CurrentModalState { get; set; }
+  public FHMapViewState CurrentState { get; set; }
+  public MultiplayerGameState MultiplayerGameState { get; set; }
+  public int PlayerID { get; set; }
+  public MultiplayerGameState.Player Player { get { return MultiplayerGameState.Players[PlayerID]; } }
+  public FHMapChoreographer Choreographer;
+  public int Refreshes;
+  [MethodImpl(MethodImplOptions.NoInlining)] public void LateUpdate(){GC.KeepAlive(this);}
+  public void RefreshView(bool immediate){Refreshes++;}
+ }
+ public class FHMapViewState {
+  public FHMapView View { get; private set; }
+  public FHMapChoreographer Choreographer { get {return View.Choreographer;} }
+  public FHMapViewState(FHMapView view){View=view;}
+ }
+}
+
+namespace FHGUI.States {
+ public class DistributionViewState:FHMapViewState {
+  public bool _readyCheckPassed;
+  public DistributionModule DistributionModule { get; private set; }
+  public DistributionViewState(FHMapView view):base(view){DistributionModule=new DistributionModule(SyncAndDone);}
+  [MethodImpl(MethodImplOptions.NoInlining)] void SyncAndDone(){
+   _readyCheckPassed=true;
+   DistributionModule.DoneButton.interactable=false;
+   Choreographer.Confirm("SYNC=DISTRIBUTION_COMPLETE");
+  }
+ }
+ public class EventDistributionViewState:FHMapViewState {
+  public bool _readyCheckPassed;
+  public DistributionModule DistributionModule { get; private set; }
+  public EventDistributionViewState(FHMapView view):base(view){DistributionModule=new DistributionModule(SyncAndDone);}
+  [MethodImpl(MethodImplOptions.NoInlining)] void SyncAndDone(){
+   _readyCheckPassed=true;
+   DistributionModule.DoneButton.interactable=false;
+   Choreographer.Confirm("SYNC=EVENT_DISTRIBUTION_COMPLETE");
+  }
+ }
+ public class EventsService {
+  public int? Suggested;
+  public bool IsOptionSuggested(int option){return Suggested==option;}
+ }
+ public class EventViewState:FHMapViewState {
+  public OutpostEventModule EventModalModule { get; private set; }
+  public EventsService EventsService { get; private set; }
+  public int Suggestions;
+  public EventViewState(FHMapView view,int options):base(view){
+   EventsService=new EventsService();
+   EventModalModule=new OutpostEventModule(SyncAndDone);
+   for(int n=0;n<options;n++){
+    int id=n+100;
+    EventModalModule.Data.Options.Add(new OutpostEventModule.Option{ID=(uint)id});
+    var button=new FHButton();
+    button.onClick.Listener=()=>OnOptionSelected(id);
+    EventModalModule.m_Buttons.Add(button);
+   }
+  }
+  [MethodImpl(MethodImplOptions.NoInlining)] void OnOptionSelected(int id){
+   Suggestions++;
+   EventsService.Suggested=EventsService.IsOptionSuggested(id)?(int?)null:id;
+  }
+  [MethodImpl(MethodImplOptions.NoInlining)] void SyncAndDone(){Choreographer.Confirm("SYNC=EVENT_COMPLETE");}
+ }
+}
+
+public class FHMapChoreographer {
+ public readonly FHMapView View;
+ public int Finishes, Confirmations, Cancellations;
+ public FHMapChoreographer(FHMapView view){View=view;}
+
+ static class Readiness {
+  internal static bool IsUnready(MultiplayerGameState.Player player){return !player.Ready&&player.IsParticipant;}
+ }
+
+ [MethodImpl(MethodImplOptions.NoInlining)]
+ public void ProcessGameResult(Result result,bool skipView){
+  var state=View.MultiplayerGameState;
+  if(View.IsPartyLeader&&!String.IsNullOrEmpty(state.ReadyCheckID)&&
+     state.Players.FirstOrDefault(new Func<MultiplayerGameState.Player,bool>(Readiness.IsUnready))==null)
+   ExecuteCommand("FinishReadyCheck",new object[]{View.PlayerID,state.ReadyCheckID});
+  GC.KeepAlive(result);
+ }
+
+ public void Confirm(string check){
+  Confirmations++;
+  View.MultiplayerGameState.ReadyCheckID=check;
+  ExecuteCommand("SetReady",new object[]{View.PlayerID,true});
+ }
+
+ public void ExecuteCommand(string command,object[] parameters){
+  if((int)parameters[0]!=View.PlayerID)throw new Exception("Expected command for the local player");
+  if(command=="FinishReadyCheck"){
+   View.MultiplayerGameState.ReadyCheckID=null;
+   Finishes++;
+  } else if(command=="SetReady"){
+   View.Player.Ready=(bool)parameters[1];
+   if(!View.Player.Ready)Cancellations++;
+  } else throw new Exception("Unexpected campaign command");
+ }
+}
+
+class LanCampaignConfirmationTests {
+ const string Distribution="SYNC=DISTRIBUTION_COMPLETE";
+ static bool isLanGuest=true,isLanHost=true;
+
+ static void Require(bool condition,string message){
+  if(!condition)throw new Exception(message);
+  Console.WriteLine("PASS: "+message);
+ }
+
+ static FHMapView Campaign(bool leader=false){
+  var view=new FHMapView{PlayerID=leader?0:1,IsPartyLeader=leader,MultiplayerGameState=new MultiplayerGameState()};
+  view.Choreographer=new FHMapChoreographer(view);
+  return view;
+ }
+
+ static int Main(){
+  var harmony=new Harmony("frosthaven.tests.campaign-confirmation");
+  try {
+   var diagnostics=new List<string>();
+   var game=typeof(LanCampaignConfirmationTests).Assembly;
+   LanCampaignConfirmation.Install(harmony,game,()=>isLanGuest,diagnostics.Add);
+   LanHostConfirmation.Install(harmony,game,()=>isLanHost,diagnostics.Add);
+   if(diagnostics.Count!=0)throw new Exception(String.Join(Environment.NewLine,diagnostics));
+
+   var guest=Campaign();
+   var distribution=new DistributionViewState(guest);
+   guest.CurrentModalState=distribution;
+   var done=distribution.DistributionModule.DoneButton;
+   done.interactable=false;
+   guest.LateUpdate();
+   Require(!guest.Player.Ready,"waits for a valid item allocation before clicking Done");
+   done.interactable=true;
+   guest.LateUpdate();
+   guest.LateUpdate();
+   Require(guest.Player.Ready&&distribution._readyCheckPassed&&guest.Choreographer.Confirmations==1,
+    "single distribution confirmation runs the native button once");
+   done.UserClick();
+   guest.LateUpdate();
+   Require(!guest.Player.Ready&&!distribution._readyCheckPassed&&guest.Choreographer.Cancellations==1&&guest.Refreshes==1,
+    "clicking again sends SetReady(false) and does not trigger another automatic click");
+   done.UserClick();
+   Require(guest.Player.Ready&&guest.Choreographer.Confirmations==2,"can manually confirm again after cancelling");
+
+   var finished=Campaign();
+   var finishedState=new DistributionViewState(finished);
+   finished.CurrentModalState=finishedState;
+   finished.LateUpdate();
+   finished.LateUpdate();
+   finished.MultiplayerGameState.ReadyCheckID=null;
+   finished.Player.Ready=false;
+   finished.LateUpdate();
+   finishedState.DistributionModule.DoneButton.UserClick();
+   Require(finished.Choreographer.Confirmations==1&&finished.MultiplayerGameState.ReadyCheckID==null,
+    "a finished allocation cannot reopen from a still-visible Done button");
+
+   var manual=Campaign();
+   var manualState=new DistributionViewState(manual);
+   manual.CurrentModalState=manualState;
+   manualState.DistributionModule.DoneButton.UserClick();
+   manual.LateUpdate();
+   Require(manual.Choreographer.Confirmations==1&&!manualState.DistributionModule.DoneButton.interactable,
+    "a manual confirmation before automation keeps the stock button behavior");
+
+   var chosen=Campaign();
+   var personal=new EventDistributionViewState(chosen);
+   chosen.CurrentModalState=personal;
+   personal.DistributionModule.Cells.Add(new UIDistributionCell{
+    Data=new UIDistributionCell.Params{Enabled=true,OnChange=n=>{}}
+   });
+   chosen.LateUpdate();
+   Require(!chosen.Player.Ready,"a client-editable event distribution stays manual");
+   personal.DistributionModule.Cells[0].Data.Enabled=false;
+   chosen.LateUpdate();
+   Require(chosen.Player.Ready&&personal._readyCheckPassed,"an event distribution with only Done is confirmed");
+   chosen.MultiplayerGameState.ReadyCheckID=null;
+   chosen.Player.Ready=false;
+   personal._readyCheckPassed=false;
+   chosen.LateUpdate();
+   Require(!chosen.Player.Ready,"a cancelled allocation does not click while invalid");
+   personal.DistributionModule.DoneButton.interactable=true;
+   chosen.LateUpdate();
+   Require(chosen.Player.Ready&&chosen.Choreographer.Confirmations==2,"a new valid check can start after game cancellation");
+
+   var encounter=Campaign();
+   var eventState=new EventViewState(encounter,1);
+   encounter.CurrentState=eventState;
+   encounter.LateUpdate();
+   encounter.LateUpdate();
+   Require(eventState.Suggestions==1&&eventState.EventsService.Suggested==100&&encounter.Choreographer.Confirmations==0,
+    "one encounter option uses the native suggestion callback without advancing the event");
+   eventState.EventModalModule.m_Buttons[0].UserClick();
+   encounter.LateUpdate();
+   Require(eventState.Suggestions==2&&eventState.EventsService.Suggested==null,"the same option cancels the suggestion without reselection");
+   encounter.CurrentState=new EventViewState(encounter,2);
+   encounter.LateUpdate();
+   Require(((EventViewState)encounter.CurrentState).Suggestions==0,"multiple encounter options are never picked automatically");
+   var outcome=new EventViewState(encounter,0);
+   encounter.CurrentState=outcome;
+   encounter.LateUpdate();
+   encounter.LateUpdate();
+   Require(encounter.Player.Ready&&encounter.Choreographer.Confirmations==1,"the separate encounter outcome uses its native Proceed callback");
+   outcome.EventModalModule.m_ProceedButton.UserClick();
+   encounter.LateUpdate();
+   Require(!encounter.Player.Ready&&encounter.Choreographer.Cancellations==1,"the encounter outcome can be unconfirmed");
+
+   var host=Campaign(true);
+   host.CurrentModalState=new DistributionViewState(host);
+   host.LateUpdate();
+   Require(host.Choreographer.Confirmations==0,"the host's button is never clicked automatically");
+   host.MultiplayerGameState.ReadyCheckID=Distribution;
+   host.Player.IsParticipant=false;
+   host.MultiplayerGameState.Players[1].Ready=true;
+   host.Choreographer.ProcessGameResult(new Result(),false);
+   Require(host.Choreographer.Finishes==0,"even a host without an assigned character must confirm");
+   host.Player.Ready=true;
+   host.MultiplayerGameState.Players[1].Ready=false;
+   host.Choreographer.ProcessGameResult(new Result(),false);
+   Require(host.Choreographer.Finishes==0,"the host cannot bypass a guest's manual cancellation or uncompleted choice");
+   host.MultiplayerGameState.Players[1].Ready=true;
+   host.Choreographer.ProcessGameResult(new Result(),false);
+   Require(host.Choreographer.Finishes==1,"the native finish command runs once when the host and guest have confirmed");
+
+   var offline=Campaign();
+   offline.CurrentModalState=new DistributionViewState(offline);
+   isLanGuest=false;
+   offline.LateUpdate();
+   Require(!offline.Player.Ready,"automation is restricted to LAN guests");
+   isLanGuest=true;
+   offline.MultiplayerGameState.ReadyCheckID="SYNC=ScenarioRewards";
+   offline.LateUpdate();
+   Require(!offline.Player.Ready,"never starts a second ready check while another one is active");
+   if(diagnostics.Count!=0)throw new Exception(String.Join(Environment.NewLine,diagnostics));
+
+   bool rejected=false;
+   try{LanHostConfirmation.RequireHostReady(new[]{new CodeInstruction(OpCodes.Ret)}).ToArray();}
+   catch(NotSupportedException){rejected=true;}
+   Require(rejected,"different host ready-check IL is rejected");
+   LanCampaignConfirmation.Install(harmony,typeof(string).Assembly,()=>true,diagnostics.Add);
+   Require(diagnostics.Count==1&&diagnostics[0].Contains("unavailable"),"incompatible guest UI reports an optional patch failure");
+   return 0;
+  } catch(Exception error){
+   Console.Error.WriteLine(error);
+   return 1;
+  } finally {
+   harmony.UnpatchAll(harmony.Id);
+  }
+ }
+}

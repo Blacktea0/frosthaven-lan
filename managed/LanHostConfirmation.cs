@@ -6,39 +6,28 @@ using System.Reflection.Emit;
 using HarmonyLib;
 
 namespace FrosthavenLan {
- public static class LanLootConfirmation {
-  const string DistributionCheck="SYNC=DISTRIBUTION_COMPLETE";
+ public static class LanHostConfirmation {
   static Contract active;
 
   sealed class Contract {
    internal readonly MethodInfo ProcessResult;
-   internal readonly Type DistributionState;
-   internal readonly FieldInfo View, Change, ChangeType, Clicked, ActiveCheckID, Ready, Participant;
-   internal readonly PropertyInfo Modal, Solo, PartyLeader, GameState, LocalPlayer, LocalID, ResultID, SenderID;
+   internal readonly FieldInfo View, ActiveCheckID, Ready, Participant;
+   internal readonly PropertyInfo GameState, LocalPlayer;
    internal readonly Func<bool> IsLanHost;
    internal readonly Action<string> Diagnostic;
-   internal readonly object Gain;
 
    internal Contract(Assembly game,Func<bool> isLanHost,Action<string> diagnostic){
     IsLanHost=isLanHost;
     Diagnostic=diagnostic;
     var choreographer=game.GetType("FHMapChoreographer",true);
     var view=game.GetType("FHGUI.FHMapView",true);
-    DistributionState=game.GetType("FHGUI.States.DistributionViewState",true);
-    var change=game.GetType("FHGUI.DTO.DistributionChangeDTO",true);
     ProcessResult=AccessTools.DeclaredMethod(choreographer,"ProcessGameResult");
     var parameters=ProcessResult==null?null:ProcessResult.GetParameters();
     if(ProcessResult==null||ProcessResult.IsStatic||ProcessResult.ReturnType!=typeof(void)||
        parameters.Length!=2||parameters[0].ParameterType.FullName!="FHRL.MultiplayerGameController+Result"||
        parameters[1].ParameterType!=typeof(bool))
      throw new NotSupportedException("Unsupported campaign result handler signature");
-    var result=parameters[0].ParameterType;
     View=RequireField(choreographer,"View",view);
-    Modal=RequireProperty(view,"CurrentModalState");
-    if(!Modal.PropertyType.IsAssignableFrom(DistributionState))
-     throw new NotSupportedException("Unsupported campaign modal state type");
-    Solo=RequireProperty(view,"IsSoloGame",typeof(bool));
-    PartyLeader=RequireProperty(view,"IsPartyLeader",typeof(bool));
     GameState=RequireProperty(view,"MultiplayerGameState");
     ActiveCheckID=RequireField(GameState.PropertyType,"ReadyCheckID",typeof(string));
     LocalPlayer=RequireProperty(view,"Player");
@@ -46,13 +35,6 @@ namespace FrosthavenLan {
      throw new NotSupportedException("Expected a reference type for the campaign player");
     Ready=RequireField(LocalPlayer.PropertyType,"Ready",typeof(bool));
     Participant=RequireField(LocalPlayer.PropertyType,"IsParticipant",typeof(bool));
-    LocalID=RequireProperty(view,"PlayerID");
-    ResultID=RequireProperty(result,"ReadyCheckID",typeof(string));
-    SenderID=RequireProperty(result,"PlayerID",LocalID.PropertyType);
-    Change=RequireField(DistributionState,"_change",change);
-    ChangeType=RequireField(change,"ChangeType");
-    Gain=Enum.Parse(ChangeType.FieldType,"Gain");
-    Clicked=RequireField(DistributionState,"_readyCheckPassed",typeof(bool));
    }
   }
 
@@ -78,10 +60,10 @@ namespace FrosthavenLan {
     var contract=new Contract(game,isLanHost,diagnostic);
     FindWaitBranch(PatchProcessor.GetOriginalInstructions(contract.ProcessResult),contract);
     active=contract;
-    harmony.Patch(contract.ProcessResult,transpiler:new HarmonyMethod(typeof(LanLootConfirmation),"RequireHostReady"));
+    harmony.Patch(contract.ProcessResult,transpiler:new HarmonyMethod(typeof(LanHostConfirmation),"RequireHostReady"));
    } catch(Exception error){
     active=null;
-    diagnostic("Host-only loot confirmation unavailable; using the original ready check: "+error);
+    diagnostic("Campaign host ready check unavailable; using the original ready check: "+error);
    }
   }
 
@@ -123,35 +105,29 @@ namespace FrosthavenLan {
    var loadChoreographer=new CodeInstruction(OpCodes.Ldarg_0);
    loadChoreographer.labels.AddRange(code[branch].labels);
    code[branch].labels.Clear();
-   code.InsertRange(branch,new[]{loadChoreographer,new CodeInstruction(OpCodes.Ldarg_1),
-    new CodeInstruction(OpCodes.Call,AccessTools.DeclaredMethod(typeof(LanLootConfirmation),"ShouldWait"))});
+   code.InsertRange(branch,new[]{loadChoreographer,
+    new CodeInstruction(OpCodes.Call,AccessTools.DeclaredMethod(typeof(LanHostConfirmation),"ShouldWait"))});
    return code;
   }
 
-  public static bool ShouldWait(object unreadyPlayer,object choreographer,object result){
+  public static bool ShouldWait(object unreadyPlayer,object choreographer){
    var contract=active;
-   bool original=unreadyPlayer!=null;
-   if(contract==null)return original;
+   // Preserve the stock participant check. A host without an assigned character
+   // must still confirm before an automatically readied guest can advance.
+   if(unreadyPlayer!=null)return true;
+   if(contract==null)return false;
    try {
+    if(!contract.IsLanHost())return false;
     var view=contract.View.GetValue(choreographer);
-    if(view==null)return original;
+    if(view==null)return false;
     var state=contract.GameState.GetValue(view,null);
-    if(state==null||!Equals(contract.ActiveCheckID.GetValue(state),DistributionCheck)||!contract.IsLanHost()||
-       (bool)contract.Solo.GetValue(view,null)||!(bool)contract.PartyLeader.GetValue(view,null))return original;
-    var modal=contract.Modal.GetValue(view,null);
-    if(!contract.DistributionState.IsInstanceOfType(modal))return original;
-    var change=contract.Change.GetValue(modal);
-    if(change==null||!Equals(contract.ChangeType.GetValue(change),contract.Gain))return original;
-
-    if(!Equals(contract.ResultID.GetValue(result,null),DistributionCheck)||
-       !Equals(contract.SenderID.GetValue(result,null),contract.LocalID.GetValue(view,null))||
-       !(bool)contract.Clicked.GetValue(modal))return true;
+    if(state==null||!LanCampaignConfirmation.IsConfirmation((string)contract.ActiveCheckID.GetValue(state)))return false;
     var host=contract.LocalPlayer.GetValue(view,null);
     return host==null||!(bool)contract.Ready.GetValue(host);
    } catch(Exception error){
     active=null;
-    contract.Diagnostic("Host-only loot confirmation disabled; using the original ready check: "+error);
-    return original;
+    contract.Diagnostic("Campaign host ready check disabled; using the original ready check: "+error);
+    return false;
    }
   }
  }

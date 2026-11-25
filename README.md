@@ -34,7 +34,7 @@ Standard mode checks the current Steam login session before starting the game. I
 
 The game uses **UDP 30000** for multiplayer. Make sure your firewall allows traffic on that port.
 
-In LAN campaigns, the host who is also the party leader can confirm loot allocation for everyone by clicking **Done**. This covers gold, materials, herbs, and items, including material rewards from town guard modifier cards. Other ready checks use the game's usual rules. If a game update makes the loot confirmation patch incompatible, the game uses its original all-player confirmation.
+In LAN campaigns, clients automatically click the sole available confirmation on an encounter or distribution screen once. Clients can click it again to undo their confirmation before the party leader advances. When an encounter offers multiple options or a client can edit the distribution, the client chooses and confirms manually. The host still confirms through the game's usual multiplayer flow.
 
 ### Screenshots
 
