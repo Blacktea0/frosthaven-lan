@@ -34,7 +34,7 @@ Standard mode checks the current Steam login session before starting the game. I
 
 The game uses **UDP 30000** for multiplayer. Make sure your firewall allows traffic on that port.
 
-In LAN campaigns, clients automatically click the sole available confirmation on an encounter or distribution screen once. Clients can click it again to undo their confirmation before the party leader advances. When an encounter offers multiple options or a client can edit the distribution, the client chooses and confirms manually. The host still confirms through the game's usual multiplayer flow.
+In LAN campaigns, clients automatically click the sole available confirmation on an encounter or distribution screen once. After an allocation changes, the client restores its automatic confirmation when the allocation is valid again. Clicking again to withdraw disables automatic confirmation for that allocation. When an encounter offers multiple options or a client can edit the distribution, the client chooses and confirms manually. The host still confirms through the game's usual multiplayer flow.
 
 ### Screenshots
 

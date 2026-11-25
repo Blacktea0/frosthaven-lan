@@ -27,33 +27,26 @@ namespace FrosthavenLan {
     Check=check;
     if(check!=EventCheck)ReadyCheckPassed=Field(state,"_readyCheckPassed");
    }
+
+   internal bool WasReset(object state){
+    return ReadyCheckPassed!=null&&!(bool)ReadyCheckPassed.GetValue(state);
+   }
   }
 
   internal sealed class Selection {
-   internal bool Suggested, Attempted, Automatic;
-   bool wasReady;
+   internal bool Suggested, Attempted, Automatic, Pressing;
 
    public Selection(){}
 
-   internal void Observe(bool ready,string activeCheck,string expected,bool cancelled){
-    if(!Automatic)return;
-    if(activeCheck==expected&&ready)wasReady=true;
-    if(wasReady&&!ready&&String.IsNullOrEmpty(activeCheck)&&cancelled){
-     // Only the stock cancellation callback resets the distribution's local flag.
-     // A completed check can clear network readiness before the screen closes.
-     Attempted=Automatic=wasReady=false;
-    }
-   }
-
    internal void Manual(){
     Attempted=true;
-    Automatic=wasReady=false;
+    Automatic=false;
    }
 
    internal void AutoClick(Action click){
-    Attempted=true;
-    click();
-    Automatic=true;
+    Attempted=Automatic=Pressing=true;
+    try { click(); }
+    finally { Pressing=false; }
    }
   }
 
@@ -207,9 +200,13 @@ namespace FrosthavenLan {
     var selection=binding.Selections.GetOrCreateValue(state);
     var activeCheck=binding.ActiveCheck(__instance);
     bool ready=(bool)binding.Ready.GetValue(player);
-    bool cancelled=prompt.ReadyCheckPassed!=null&&!(bool)prompt.ReadyCheckPassed.GetValue(state);
-    selection.Observe(ready,activeCheck,prompt.Check,cancelled);
     if(!String.IsNullOrEmpty(activeCheck)&&activeCheck!=prompt.Check)return;
+
+    // A distribution edit can cancel the native check and the host can restart
+    // it before this client renders. The local flag distinguishes that reset
+    // from a successful finish while retaining the client's selection intent.
+    bool restore=selection.Automatic&&!ready&&prompt.WasReset(state);
+    bool autoClick=!selection.Pressing&&(!selection.Attempted||restore);
 
     object button;
     if(prompt.Check==EventCheck){
@@ -235,7 +232,7 @@ namespace FrosthavenLan {
      if(data==null||!BoundTo(binding.DistributionDone.GetValue(data),state,prompt.Confirm))return;
      var cancel=binding.Cancel.GetValue(module);
      if(binding.DistributionCancel.GetValue(data)!=null&&binding.CanClick(cancel))return;
-     if(!selection.Attempted&&binding.HasDistributionChoices(module))return;
+     if(autoClick&&binding.HasDistributionChoices(module))return;
      button=binding.Done.GetValue(module);
     }
 
@@ -246,10 +243,8 @@ namespace FrosthavenLan {
      if(!(bool)binding.IsInteractable.Invoke(button,null))binding.SetInteractable.Invoke(button,new object[]{true});
     } else if(!selection.Attempted&&ready){
      selection.Manual();
-    } else if(!selection.Attempted&&binding.CanClick(button)){
+    } else if(autoClick&&binding.CanClick(button)){
      selection.AutoClick(()=>binding.Press(button));
-     player=binding.Player.Invoke(__instance,null);
-     selection.Observe(player!=null&&(bool)binding.Ready.GetValue(player),binding.ActiveCheck(__instance),prompt.Check,false);
     }
    } catch(Exception error){
     active=null;
@@ -266,10 +261,17 @@ namespace FrosthavenLan {
     object player;
     if(!binding.TryGuest(view,out player))return true;
     var selection=binding.Selections.GetOrCreateValue(__instance);
+    if(selection.Pressing)return true;
     var prompt=binding.Prompts[__instance.GetType()];
     if(selection.Automatic){
-     if(!ReferenceEquals(binding.VisibleState(view),__instance)||
-        binding.ActiveCheck(view)!=prompt.Check||!(bool)binding.Ready.GetValue(player))return false;
+     if(!ReferenceEquals(binding.VisibleState(view),__instance))return false;
+     var activeCheck=binding.ActiveCheck(view);
+     if(!String.IsNullOrEmpty(activeCheck)&&activeCheck!=prompt.Check)return false;
+     if(!(bool)binding.Ready.GetValue(player)){
+      if(prompt.WasReset(__instance))selection.Manual();
+      return false;
+     }
+     if(activeCheck!=prompt.Check)return false;
      cancel=true;
     }
     selection.Manual();

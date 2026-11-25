@@ -224,6 +224,12 @@ class LanCampaignConfirmationTests {
     "clicking again sends SetReady(false) and does not trigger another automatic click");
    done.UserClick();
    Require(guest.Player.Ready&&guest.Choreographer.Confirmations==2,"can manually confirm again after cancelling");
+   guest.Player.Ready=false;
+   distribution._readyCheckPassed=false;
+   done.interactable=true;
+   guest.LateUpdate();
+   Require(!guest.Player.Ready&&guest.Choreographer.Confirmations==2,
+    "a previous withdrawal disables automatic confirmation for this allocation even after a manual confirmation and another reset");
 
    var finished=Campaign();
    var finishedState=new DistributionViewState(finished);
@@ -264,6 +270,21 @@ class LanCampaignConfirmationTests {
    personal.DistributionModule.DoneButton.interactable=true;
    chosen.LateUpdate();
    Require(chosen.Player.Ready&&chosen.Choreographer.Confirmations==2,"a new valid check can start after game cancellation");
+   chosen.MultiplayerGameState.Players[0].Ready=true;
+   chosen.Player.Ready=false;
+   personal._readyCheckPassed=false;
+   personal.DistributionModule.DoneButton.interactable=true;
+   chosen.LateUpdate();
+   chosen.LateUpdate();
+   Require(chosen.Player.Ready&&chosen.MultiplayerGameState.Players[0].Ready&&chosen.Choreographer.Confirmations==3,
+    "an adjustment keeps the guest's confirmation even if the host already restarted the same check");
+   chosen.Player.Ready=false;
+   personal._readyCheckPassed=false;
+   personal.DistributionModule.DoneButton.interactable=true;
+   personal.DistributionModule.DoneButton.UserClick();
+   chosen.LateUpdate();
+   Require(!chosen.Player.Ready&&chosen.Choreographer.Confirmations==3&&chosen.Choreographer.Cancellations==0,
+    "clicking before a pending confirmation is restored withdraws the intent without sending another command");
 
    var encounter=Campaign();
    var eventState=new EventViewState(encounter,1);
