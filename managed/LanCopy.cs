@@ -1,7 +1,16 @@
-using System;using System.Collections.Generic;using System.Text.RegularExpressions;
+using System;using System.Collections.Generic;using System.Reflection;using System.Text.RegularExpressions;
 namespace FrosthavenLan {
  public static class LanCopy {
-  public const string VersionSuffix=" LAN Enabled";
+  public const string VersionMarker=" LAN Enabled";
+  public static readonly string PluginVersion=ReadPluginVersion();
+  public static readonly string VersionSuffix=FormatVersionSuffix(PluginVersion);
+  static string ReadPluginVersion(){
+   var attribute=Attribute.GetCustomAttribute(typeof(LanCopy).Assembly,typeof(AssemblyInformationalVersionAttribute)) as AssemblyInformationalVersionAttribute;
+   return attribute==null||String.IsNullOrWhiteSpace(attribute.InformationalVersion)?null:attribute.InformationalVersion.Trim();
+  }
+  public static string FormatVersionSuffix(string version){
+   return String.IsNullOrWhiteSpace(version)?VersionMarker:VersionMarker+" ("+version.Trim()+")";
+  }
   static readonly Dictionary<string,string[]> Text=new Dictionary<string,string[]>(StringComparer.OrdinalIgnoreCase){
    {"en",new[]{"Enter Host IP","Do you want to host a multiplayer LAN game?","Host IP","Copy Host IP","Use Host IP","Get the host’s IPv4 address, enter it below without a port, and confirm to join the LAN game.","Load a campaign, open the pause menu and select Multiplayer to host a session. Share the host’s IPv4 address with other players. Assign characters after they join, then confirm. Players can join on the world map or during card selection.","Join a multiplayer LAN game using the host’s IP address.","Invalid host IP"}},
    {"de",new[]{"Host-IP eingeben","Möchtest du ein LAN-Mehrspielerspiel hosten?","Host-IP","Host-IP kopieren","Host-IP verwenden","Frage den Host nach seiner IPv4-Adresse, gib sie unten ohne Port ein und bestätige, um dem LAN-Spiel beizutreten.","Lade eine Kampagne und öffne im Pausenmenü Mehrspieler, um eine Sitzung zu hosten. Teile die IPv4-Adresse des Hosts. Weise nach dem Beitritt Charaktere zu und bestätige. Beitritt ist auf der Weltkarte oder bei der Kartenauswahl möglich.","Mit der IP-Adresse des Hosts einem LAN-Spiel beitreten.","Ungültige Host-IP"}},
@@ -31,7 +40,11 @@ namespace FrosthavenLan {
    {"ja","フレンドにホストのIPアドレスを共有し、参加してもらいましょう。"},
    {"ko","친구가 참가할 수 있도록 호스트 IP를 공유하세요."},
   };
-  public static string DecorateVersion(string text){return String.IsNullOrEmpty(text)||text.EndsWith(VersionSuffix,StringComparison.Ordinal)?text:text+VersionSuffix;}
+  public static string DecorateVersion(string text){return DecorateVersion(text,PluginVersion);}
+  public static string DecorateVersion(string text,string version){
+   string suffix=FormatVersionSuffix(version);
+   return String.IsNullOrEmpty(text)||text.EndsWith(suffix,StringComparison.Ordinal)?text:text+suffix;
+  }
   static string ResolveLanguage(string code){
    code=code??"en";
    if(Text.ContainsKey(code))return code;

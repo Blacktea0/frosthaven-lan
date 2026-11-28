@@ -28,6 +28,56 @@ fn root() -> PathBuf {
         .to_path_buf()
 }
 
+fn parse_package_version(manifest: &str) -> Result<String> {
+    let mut in_package = false;
+    for raw in manifest.lines() {
+        let line = raw.trim();
+        if line.starts_with('[') && line.ends_with(']') {
+            in_package = line == "[package]";
+            continue;
+        }
+        if !in_package {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("version") {
+            let rest = rest.trim_start();
+            if let Some(rest) = rest.strip_prefix('=') {
+                let value = rest.trim();
+                if let Some(inner) = value.strip_prefix('"').and_then(|v| v.strip_suffix('"')) {
+                    if !inner.is_empty()
+                        && inner
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'+'))
+                    {
+                        return Ok(inner.to_string());
+                    }
+                    return Err(format!("Invalid Cargo.toml version: {inner}").into());
+                }
+            }
+        }
+    }
+    Err("Package version not found in Cargo.toml".into())
+}
+
+fn package_version(root: &Path) -> Result<String> {
+    let manifest = fs::read_to_string(root.join("Cargo.toml"))?;
+    parse_package_version(&manifest)
+}
+
+fn write_plugin_version_file(root: &Path) -> Result<PathBuf> {
+    let version = package_version(root)?;
+    let target = root.join("target");
+    fs::create_dir_all(&target)?;
+    let path = target.join("PluginVersion.cs");
+    fs::write(
+        &path,
+        format!(
+            "using System.Reflection;\n[assembly: AssemblyInformationalVersion(\"{version}\")]\n"
+        ),
+    )?;
+    Ok(path)
+}
+
 fn build(root: &Path) -> Result<()> {
     if !win::game_pids()?.is_empty() {
         return Err("Close Frosthaven before rebuilding loaded DLLs".into());
@@ -37,6 +87,7 @@ fn build(root: &Path) -> Result<()> {
     if !csc.is_file() {
         return Err(format!("C# compiler not found: {}", csc.display()).into());
     }
+    let version_info = write_plugin_version_file(root)?;
     let dist = root.join("dist");
     println!("Game compatibility: runtime structural discovery; no fixed hash allowlist");
     fs::create_dir_all(&dist)?;
@@ -81,6 +132,7 @@ fn build(root: &Path) -> Result<()> {
             command.arg(format!("/r:{}", dist.join("0Harmony.dll").display()));
             command.arg(format!("/r:{}", dist.join("Bootstrap.dll").display()));
         }
+        command.arg(&version_info);
         for source in sources {
             // Framework csc interprets relative forward slashes as options and
             // cannot read canonicalize()'s Windows verbatim (\\?\) paths.
@@ -110,7 +162,7 @@ fn build(root: &Path) -> Result<()> {
 fn test_managed(root: &Path) -> Result<()> {
     let csc = PathBuf::from(env::var_os("WINDIR").ok_or("WINDIR is missing")?)
         .join(r"Microsoft.NET\Framework64\v4.0.30319\csc.exe");
-    fs::create_dir_all(root.join("target"))?;
+    let version_info = write_plugin_version_file(root)?;
     fs::copy(
         root.join("vendor/harmony/0Harmony.dll"),
         root.join("target/0Harmony.dll"),
@@ -133,6 +185,9 @@ fn test_managed(root: &Path) -> Result<()> {
             .arg(root.join(format!("tools\\tests\\{test}.cs")));
         if source == "Session" {
             compiler.arg(root.join(r"managed\DiagnosticTrace.cs"));
+        }
+        if test == "LanCopyTests" || test == "LanUiTests" {
+            compiler.arg(&version_info);
         }
         if test == "LanUiTests" {
             compiler
@@ -230,5 +285,23 @@ fn main() {
     if let Err(error) = result {
         eprintln!("{error}");
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_standard_and_prerelease_package_versions() {
+        let manifest = "[package]\nname = \"frosthaven-lan\"\nversion = \"0.6.1\"\n[dependencies]\nversion = \"9.9.9\"\n";
+        assert_eq!(parse_package_version(manifest).unwrap(), "0.6.1");
+
+        let extra = "[package]\nname = \"frosthaven-lan\"\nversion = \"0.6.1-extra\"\n";
+        assert_eq!(parse_package_version(extra).unwrap(), "0.6.1-extra");
+
+        assert!(parse_package_version("[package]\nname = \"x\"\n").is_err());
+        assert!(parse_package_version("[package]\nversion = \"0.6.1\\\"bad\"\n").is_err());
+        assert!(!package_version(&root()).unwrap().is_empty());
     }
 }
