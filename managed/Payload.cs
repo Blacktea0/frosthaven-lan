@@ -71,6 +71,7 @@ namespace FrosthavenLan {
     LanAvatarQuality.Install(harmony,avatar);
     LanHostConfirmation.Install(harmony,Game,()=>IsLanSession()&&(bool)Prop("IsHost"),DiagnosticTrace.Write);
     LanCampaignConfirmation.Install(harmony,Game,()=>IsLanSession()&&(bool)Prop("IsClient"),DiagnosticTrace.Write);
+    LanRespecPerks.Install(harmony,Game,CanUseLanBackend,DiagnosticTrace.Write);
     LanUi.Install(harmony);LanText.Install(harmony);
     // Install the pump last so a failed compatibility check cannot switch the
     // backend on the game thread while a partial patch set is being rolled back.

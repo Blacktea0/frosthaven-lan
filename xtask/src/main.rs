@@ -65,6 +65,7 @@ fn build(root: &Path) -> Result<()> {
                 "managed/LanAvatarQuality.cs",
                 "managed/LanHostConfirmation.cs",
                 "managed/LanCampaignConfirmation.cs",
+                "managed/LanRespecPerks.cs",
                 "managed/LanText.cs",
                 "managed/LanCopy.cs",
                 "managed/LanUi.cs",
@@ -126,6 +127,7 @@ fn test_managed(root: &Path) -> Result<()> {
         ("LanChannelsTests", "LanChannels"),
         ("LanAvatarQualityTests", "LanAvatarQuality"),
         ("LanCampaignConfirmationTests", "LanCampaignConfirmation"),
+        ("LanRespecPerksTests", "LanRespecPerks"),
     ] {
         let output = root.join(format!("target/{test}.exe"));
         let mut compiler = Command::new(&csc);
@@ -146,6 +148,7 @@ fn test_managed(root: &Path) -> Result<()> {
         if test == "LanChannelsTests"
             || test == "LanAvatarQualityTests"
             || test == "LanCampaignConfirmationTests"
+            || test == "LanRespecPerksTests"
             || test == "PatchDiscoveryTests"
         {
             compiler.arg(format!("/r:{}", root.join("target/0Harmony.dll").display()));
@@ -153,6 +156,7 @@ fn test_managed(root: &Path) -> Result<()> {
         if test == "LanChannelsTests"
             || test == "LanAvatarQualityTests"
             || test == "LanCampaignConfirmationTests"
+            || test == "LanRespecPerksTests"
         {
             compiler.arg(root.join(r"managed\PatchDiscovery.cs"));
         }
