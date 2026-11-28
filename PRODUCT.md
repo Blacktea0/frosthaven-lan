@@ -127,7 +127,7 @@ ENet uses **UDP 30000**. The host's multiplayer notification prompts them to sha
 
 LAN connections negotiate both game-message and avatar channels. Avatar synchronization uses the game's existing mechanism and still requires each local Steam client to retrieve its player's avatar. The patch copies the Steam texture's original CPU pixels at their source dimensions, bypassing the fixed 128×128 GPU resize. Network avatar copies disable mipmaps without changing global texture quality. Copies have independent lifetimes and use the game's cleanup ownership.
 
-While LAN mode is enabled, the main menu's `VersionAndChangeLog.VersionText` receives one `LAN Enabled` suffix. This does not change the actual game version or multiplayer version checks. Existing menus, newly created menus, language changes, and repeated refreshes are handled without duplicate suffixes. Restore reinstates the current language's original version text.
+While LAN mode is enabled, the main menu's `VersionAndChangeLog.VersionText` receives one `LAN Enabled (<version>)` suffix. This does not change the actual game version or multiplayer version checks. Existing menus, newly created menus, language changes, and repeated refreshes are handled without duplicate suffixes. Restore reinstates the current language's original version text.
 
 Localized patches replace all analyzed invite-code text in memory without editing language files:
 

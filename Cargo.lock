@@ -48,7 +48,7 @@ dependencies = [
 
 [[package]]
 name = "frosthaven-lan"
-version = "0.6.0-extra"
+version = "0.6.1-extra"
 dependencies = [
  "sha2",
 ]

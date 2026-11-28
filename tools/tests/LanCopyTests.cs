@@ -25,8 +25,14 @@ class LanCopyTests {
   Require(Translate("GUI_MULTIPLAYER_SESSION_MANAGER_COPYCODE","zh-CN",marker+"Copy Code")==marker+"复制主机IP","copy control retains its controller glyph");
   Require(Translate("GUI_MAIN_MENU_MULTIPLAYER_TOOLTIP","en","<color=#F1DBAE>Multiplayer</color>\nJoin with an invite code.").StartsWith("<color=#F1DBAE>Multiplayer</color>\n"),"tooltip retains its styled heading");
   string unused;Require(!LanCopy.TryTranslate("GUI_MULTIPLAYER_HOST","Host","en",out unused)&&unused=="Host","unrelated localization remains unchanged");
-  Require(LanCopy.DecorateVersion("Retail 1.0.34121")=="Retail 1.0.34121 LAN Enabled","version label preserves the actual game version");
-  Require(LanCopy.DecorateVersion(LanCopy.DecorateVersion("Retail 1.0.34121"))=="Retail 1.0.34121 LAN Enabled","repeated refresh never duplicates the LAN marker");
+  Require(!String.IsNullOrEmpty(LanCopy.PluginVersion),"assembly informational version is embedded for the UI label");
+  string expectedSuffix=" LAN Enabled ("+LanCopy.PluginVersion+")";
+  Require(LanCopy.VersionSuffix==expectedSuffix,"version suffix appends the embedded plugin version in parentheses");
+  Require(LanCopy.DecorateVersion("Retail 1.0.34121")=="Retail 1.0.34121"+expectedSuffix,"version label preserves the actual game version and appends plugin version");
+  Require(LanCopy.DecorateVersion(LanCopy.DecorateVersion("Retail 1.0.34121"))=="Retail 1.0.34121"+expectedSuffix,"repeated refresh never duplicates the LAN marker");
+  Require(LanCopy.DecorateVersion("Retail 1.0.34121","0.6.1")=="Retail 1.0.34121 LAN Enabled (0.6.1)","formats standard release version suffix");
+  Require(LanCopy.DecorateVersion("Retail 1.0.34121","0.6.1-extra")=="Retail 1.0.34121 LAN Enabled (0.6.1-extra)","formats prerelease branch version suffix");
+  Require(LanCopy.DecorateVersion("Retail 1.0.34121",null)=="Retail 1.0.34121 LAN Enabled","falls back cleanly if version metadata is absent");
   Require(LanCopy.DecorateVersion(null)==null&&LanCopy.DecorateVersion("")=="","uninitialized version labels remain empty");
   var dump=File.ReadAllText("docs/reverse-engineering/localization-dump.txt");int covered=0;
   foreach(Match m in Regex.Matches(dump,@"^([^\n\t]+)\t(.*?)(?=^[^\n\t]+\t|\z)",RegexOptions.Multiline|RegexOptions.Singleline)){

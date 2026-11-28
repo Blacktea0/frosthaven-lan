@@ -46,14 +46,16 @@ class LanUiTests {
  static int Main(){try{
   var menu=new VersionAndChangeLog();menu.VersionText.text="<size=90%>Retail 1.0.34121</size>";
   Payload.Instances=new object[]{menu};
+  string suffix=" LAN Enabled ("+LanCopy.PluginVersion+")";
+  Require(!String.IsNullOrEmpty(LanCopy.PluginVersion)&&LanCopy.VersionSuffix==suffix,"embedded plugin version is appended to LAN Enabled");
   LanUi.SetEnabled(true);
-  Require(menu.VersionText.text=="<size=90%>Retail 1.0.34121</size> LAN Enabled","active main menu displays LAN status without changing the version");
+  Require(menu.VersionText.text=="<size=90%>Retail 1.0.34121</size>"+suffix,"active main menu displays LAN status and plugin version without changing the game version");
   LanUi.RefreshVersion(menu);LanUi.SetEnabled(true);
   Require(menu.VersionText.text.Split(new[]{"LAN Enabled"},StringSplitOptions.None).Length==2,"repeated enable and UI refresh do not duplicate the marker");
   menu.VersionText.text="版本 1.0.34121";LanUi.RefreshVersion(menu);
-  Require(menu.VersionText.text=="版本 1.0.34121 LAN Enabled","language changes keep the marker");
+  Require(menu.VersionText.text=="版本 1.0.34121"+suffix,"language changes keep the marker and plugin version");
   var reopened=new VersionAndChangeLog();reopened.VersionText.text="Retail 1.0.34121";LanUi.RefreshVersion(reopened);
-  Require(reopened.VersionText.text.EndsWith(" LAN Enabled"),"newly opened menu components receive the marker");
+  Require(reopened.VersionText.text.EndsWith(suffix,StringComparison.Ordinal),"newly opened menu components receive the marker and plugin version");
   Payload.Instances=new object[]{menu,reopened};LanUi.SetEnabled(false);
   Require(menu.VersionText.text=="版本 1.0.34121"&&reopened.VersionText.text=="Retail 1.0.34121","restore removes markers and retains the latest localized original text");
   LanUi.RefreshVersion(menu);
