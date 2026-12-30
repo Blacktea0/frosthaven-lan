@@ -36,6 +36,10 @@ The game uses **UDP 30000** for multiplayer. Make sure your firewall allows traf
 
 In LAN campaigns, clients automatically click the sole available confirmation on an encounter or distribution screen once. After an allocation changes, the client restores its automatic confirmation when the allocation is valid again. Clicking again to withdraw disables automatic confirmation for that allocation. When an encounter offers multiple options or a client can edit the distribution, the client chooses and confirms manually. The host still confirms through the game's usual multiplayer flow.
 
+During outpost downtime, left-click a resource icon in the top bar to add 10. Gold belongs to the selected character. Lumber, metal and hide also go to that character. The six herbs go to the outpost. In multiplayer, use the same launcher version on every machine. You cannot change another player's assigned character.
+
+Unlocked equipment at the merchant stays available to other characters after the last copy sells. Each character can still own only one copy. Prices, trading allowances, unlock conditions, crafting and brewing rules still apply.
+
 ### Screenshots
 
 The multiplayer notification prompts the host to share their LAN IPv4 address with friends.

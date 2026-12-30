@@ -80,10 +80,25 @@ namespace FHRL {
  public sealed class DefRepository {
   public Dictionary<ItemID,ItemDef> Items=new Dictionary<ItemID,ItemDef>();
  }
+ public struct OutpostResources {
+  public int Lumber, Metal, Hide, Arrowvine, Axenut, Corpsecap, Flamefruit, Rockroot, Snowthistle;
+  public void Add(OutpostResources delta){
+   Lumber+=delta.Lumber; Metal+=delta.Metal; Hide+=delta.Hide;
+   Arrowvine+=delta.Arrowvine; Axenut+=delta.Axenut; Corpsecap+=delta.Corpsecap;
+   Flamefruit+=delta.Flamefruit; Rockroot+=delta.Rockroot; Snowthistle+=delta.Snowthistle;
+  }
+ }
+ public sealed class OutpostController {
+  public OutpostState State;
+  public void Action_AddResources(OutpostResources delta){State.Resources.Add(delta);}
+ }
  public sealed class OutpostState {
+  public OutpostResources Resources;
   public OutpostPhase Phase { get; set; }
  }
  public sealed class CharacterState {
+  public uint Gold;
+  public OutpostResources Resources;
   CharacterID _id;
   CharacterClassDef _classDef;
   public DefRepository Repo;
@@ -138,6 +153,7 @@ namespace FHRL {
   }
  }
  public sealed class CampaignController {
+  public OutpostController OutpostController { get { return new OutpostController{State=State.Outpost}; } }
   public sealed class Result {
    public readonly List<CampaignEvent> Events=new List<CampaignEvent>();
   }
@@ -150,6 +166,8 @@ namespace FHRL {
   public Result EndResult(){var r=currentResult;currentResult=null;return r;}
  }
  public sealed class CharacterController {
+  public void Action_AddGold(CharacterState character,int amount){character.Gold+=(uint)amount;}
+  public void Action_AddResources(CharacterState character,OutpostResources delta){character.Resources.Add(delta);}
   public CampaignController Campaign;
   public readonly List<CharacterState> UpdatedPersonalQuests=new List<CharacterState>();
   public readonly List<CharacterState> SmallItemLimitChecks=new List<CharacterState>();
@@ -650,6 +668,68 @@ class LanItemTransferTests {
   var harmony=new Harmony("test.frosthaven.lan.itemtransfer");
   LanItemTransfer.Install(harmony,typeof(LanItemTransferTests).Assembly,()=>enabled,diagnostics.Add);
   Require(diagnostics.Count==0,"install succeeds cleanly without diagnostics");
+
+  {
+   var fx=new Fixture();
+   string[] fields={"Lumber","Metal","Hide","Arrowvine","Axenut","Corpsecap","Flamefruit","Rockroot","Snowthistle"};
+   Action<int,int> click=(code,button)=>LanItemTransfer.SubmitResource(fx.View,fx.Choreographer,code,button);
+   click(0,1); click(0,2);
+   Require(fx.Choreographer.SubmittedCommands.Count==0,"ignore non-left clicks");
+   click(0,0); click(0,0);
+   Require(fx.BannerSpear.Gold==20&&fx.Blinkblade.Gold==0,"only selected character gets gold");
+   for(int i=0;i<fields.Length;i++){
+    var field=typeof(OutpostResources).GetField(fields[i]);
+    for(int n=1;n<=2;n++){
+     click(1+i,0);
+     Require((int)field.GetValue(fx.CampaignState.Outpost.Resources)==(i>=3?10*n:0),"shared "+fields[i]);
+     Require((int)field.GetValue(fx.BannerSpear.Resources)==(i<3?10*n:0),"personal "+fields[i]);
+    }
+   }
+   Require(fx.MpController.PostProcessedCommands.Count==20,"one campaign result per left click");
+   fx.MpState.Players.Add(new MultiplayerGameState.Player{ID=fx.GuestId});
+   fx.View.IsSoloGame=false;
+   fx.View.SelectedCharacter=fx.Blinkblade;
+   click(0,0);
+   Require(fx.Blinkblade.Gold==0,"cannot click another player's character");
+   Action<int> send=code=>fx.MpController.ExecuteCommand(new MultiplayerCommand{
+    Name=LanItemTransfer.ResourceCommand,PlayerID=fx.HostId,Parameters=new object[]{code,fx.Blinkblade.ID}
+   });
+   ExpectThrows<FHMultiplayerException>(()=>send(0),"server enforces ownership");
+   foreach(int invalid in new[]{-1,10,20})ExpectThrows<FHMultiplayerException>(()=>send(invalid),"unknown resource");
+   fx.View.PlayerID=fx.Choreographer.CurrentPlayerId=fx.GuestId;
+   click(0,0);
+   Require(fx.Blinkblade.Gold==10,"guest controls assigned character");
+   fx.CampaignState.Outpost.Phase=OutpostPhase.Event;
+   click(4,0);
+   ExpectThrows<FHMultiplayerException>(()=>send(4),"reject stale downtime command");
+   Require(fx.CampaignState.Outpost.Resources.Arrowvine==20,"no change outside downtime");
+  }
+
+  // Queue both players' intents before either sees an updated total.
+  // The game drains the server queue serially, then clients replay pending commands.
+  foreach(bool guestFirst in new[]{false,true}){
+   var fx=new Fixture();
+   fx.MpState.Players.Add(new MultiplayerGameState.Player{ID=fx.GuestId});
+   var pending=new List<MultiplayerCommand>();
+   for(int i=0;i<100;i++){
+    foreach(var player in new[]{fx.HostId,fx.GuestId}){
+     pending.Add(new MultiplayerCommand{
+      Name=LanItemTransfer.ResourceCommand,PlayerID=player,Parameters=new object[]{4}
+     });
+    }
+   }
+   if(guestFirst)pending.Reverse();
+   var outpost=fx.CampaignState.Outpost;
+   outpost.Resources.Arrowvine=7;
+   outpost.Resources.Axenut=3;
+   var before=outpost.Resources;
+   fx.MpController.ExecuteCommand(pending[1]);
+   Require(outpost.Resources.Arrowvine==17,"local prediction adds ten");
+   outpost.Resources=before;
+   foreach(var command in pending)fx.MpController.ExecuteCommand(command);
+   Require(outpost.Resources.Arrowvine==2007&&outpost.Resources.Axenut==3,
+    "interleaved herb commands accumulate after prediction rollback, guest first: "+guestFirst);
+  }
 
   // 1. Tucked item transfer between InParty characters
   {

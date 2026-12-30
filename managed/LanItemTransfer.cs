@@ -8,7 +8,7 @@ using System.Runtime.ExceptionServices;
 using HarmonyLib;
 
 namespace FrosthavenLan {
- public static class LanItemTransfer {
+ public static partial class LanItemTransfer {
   public const string TransferItemCommand="Campaign.Character.LanTransferItem";
   static Contract active;
   [ThreadStatic] static object activeEditViewShow;
@@ -506,6 +506,12 @@ namespace FrosthavenLan {
    try {
     var contract=new Contract(game,isEnabled,diagnostic);
     active=contract;
+    var header=game.GetType("MainHeaderModule",false);
+    if(header!=null){
+     try {
+      harmony.Patch(AccessTools.DeclaredMethod(header,"Init"),postfix:new HarmonyMethod(typeof(LanItemTransfer),"AfterHeaderInit"));
+     } catch(Exception error){ diagnostic("Resource clicks unavailable: "+error); }
+    }
     harmony.Patch(contract.ExecuteMultiplayerCommand,prefix:new HarmonyMethod(typeof(LanItemTransfer),"BeforeExecuteCommand"));
     harmony.Patch(contract.EquipViewOnShow,prefix:new HarmonyMethod(typeof(LanItemTransfer),"BeforeEquipmentViewShow"));
     harmony.Patch(contract.EquipViewInvTooltip,postfix:new HarmonyMethod(typeof(LanItemTransfer),"AfterTooltipParams"));
@@ -575,6 +581,10 @@ namespace FrosthavenLan {
     active=null;
     contract.Diagnostic("Character item transfer disabled: "+error);
     return true;
+   }
+   if(cmdName==ResourceCommand){
+    __result=ExecuteResource(contract,__instance,__0);
+    return false;
    }
    if(cmdName!=TransferItemCommand)return true;
 
