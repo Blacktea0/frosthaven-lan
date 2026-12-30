@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using HarmonyLib;
@@ -10,6 +11,8 @@ namespace FrosthavenLan {
   const string EventCheck="SYNC=EVENT_COMPLETE";
   const string DistributionCheck="SYNC=DISTRIBUTION_COMPLETE";
   const string EventDistributionCheck="SYNC=EVENT_DISTRIBUTION_COMPLETE";
+  internal const long QueueFallbackStepMs=350;
+  internal static Func<long> NowMs=()=>unchecked((long)(Stopwatch.GetTimestamp()*(1000.0/Stopwatch.Frequency)));
   static Binding active;
 
   internal static bool IsConfirmation(string id){
@@ -35,16 +38,19 @@ namespace FrosthavenLan {
 
   internal sealed class Selection {
    internal bool Suggested, Attempted, Automatic, Pressing;
+   internal long? QueueStartMs;
 
    public Selection(){}
 
    internal void Manual(){
     Attempted=true;
     Automatic=false;
+    QueueStartMs=null;
    }
 
    internal void AutoClick(Action click){
     Attempted=Automatic=Pressing=true;
+    QueueStartMs=null;
     try { click(); }
     finally { Pressing=false; }
    }
@@ -58,7 +64,7 @@ namespace FrosthavenLan {
    internal readonly MethodInfo Tick, View, Choreographer, Modal, Base, Solo, Leader, Player, PlayerID, GameState;
    internal readonly MethodInfo Refresh, Execute, OptionSelected, EventService, IsSuggested, EventData, DistributionData;
    internal readonly MethodInfo IsActive, IsInteractable, SetInteractable, OnClick, Click, Components, CellData, CellHasAction;
-   internal readonly FieldInfo ActiveID, Ready, EventDone, Options, Buttons, Proceed, OptionID, Done, Cancel;
+   internal readonly FieldInfo ActiveID, Players, PartyLeaderID, PlayerEntryID, Ready, Participant, EventDone, Options, Buttons, Proceed, OptionID, Done, Cancel;
    internal readonly FieldInfo DistributionDone, DistributionCancel, CellEnabled, CellEmpty, CellDone, CellChange;
    internal readonly Type Cell;
 
@@ -84,7 +90,11 @@ namespace FrosthavenLan {
     PlayerID=Method(view,"get_PlayerID");
     GameState=Method(view,"get_MultiplayerGameState");
     ActiveID=Field(GameState.ReturnType,"ReadyCheckID");
+    Players=Field(GameState.ReturnType,"Players");
+    PartyLeaderID=Field(GameState.ReturnType,"PartyLeaderID");
+    PlayerEntryID=Field(Player.ReturnType,"ID");
     Ready=Field(Player.ReturnType,"Ready");
+    Participant=Field(Player.ReturnType,"IsParticipant");
     Refresh=Method(view,"RefreshView",typeof(bool));
     Execute=Method(Choreographer.ReturnType,"ExecuteCommand",typeof(string),typeof(object[]));
     OptionSelected=Method(encounter,"OnOptionSelected",typeof(int));
@@ -143,6 +153,32 @@ namespace FrosthavenLan {
 
    internal void Press(object button){
     Click.Invoke(OnClick.Invoke(button,null),null);
+   }
+
+   internal bool ReadyForTurn(object view,string expectedCheck,string activeCheck,Selection selection){
+    var state=GameState.Invoke(view,null);
+    var players=state==null?null:(IEnumerable)Players.GetValue(state);
+    if(players==null)return true;
+    var localId=PlayerID.Invoke(view,null);
+    var leaderId=PartyLeaderID.GetValue(state);
+    int rank=0;
+    bool earlierUnready=false;
+    foreach(var entry in players){
+     if(entry==null)continue;
+     var id=PlayerEntryID.GetValue(entry);
+     if(Equals(id,localId))break;
+     if(leaderId!=null&&Equals(leaderId,id))continue;
+     if(!(bool)Participant.GetValue(entry))continue;
+     rank++;
+     if(activeCheck!=expectedCheck||!(bool)Ready.GetValue(entry))earlierUnready=true;
+    }
+    if(rank==0||!earlierUnready){
+     selection.QueueStartMs=null;
+     return true;
+    }
+    long now=NowMs();
+    if(!selection.QueueStartMs.HasValue)selection.QueueStartMs=now;
+    return now-selection.QueueStartMs.Value>=rank*QueueFallbackStepMs;
    }
 
    internal bool HasDistributionChoices(object module){
@@ -232,11 +268,17 @@ namespace FrosthavenLan {
      if(data==null||!BoundTo(binding.DistributionDone.GetValue(data),state,prompt.Confirm))return;
      var cancel=binding.Cancel.GetValue(module);
      if(binding.DistributionCancel.GetValue(data)!=null&&binding.CanClick(cancel))return;
-     if(autoClick&&binding.HasDistributionChoices(module))return;
+     if(autoClick&&binding.HasDistributionChoices(module)){
+      selection.QueueStartMs=null;
+      return;
+     }
      button=binding.Done.GetValue(module);
     }
 
-    if(button==null||!(bool)binding.IsActive.Invoke(button,null))return;
+    if(button==null||!(bool)binding.IsActive.Invoke(button,null)){
+     selection.QueueStartMs=null;
+     return;
+    }
     if(selection.Automatic&&ready&&activeCheck==prompt.Check){
      // The stock ready UI disables Done. Keep the same button available to undo
      // an automatic selection until the party leader completes the check.
@@ -244,7 +286,12 @@ namespace FrosthavenLan {
     } else if(!selection.Attempted&&ready){
      selection.Manual();
     } else if(autoClick&&binding.CanClick(button)){
-     selection.AutoClick(()=>binding.Press(button));
+     // Stagger guests behind preceding guests so the host's ActionProcessor
+     // does not accumulate simultaneous commands and trigger its 1s backoff.
+     if(binding.ReadyForTurn(__instance,prompt.Check,activeCheck,selection))
+      selection.AutoClick(()=>binding.Press(button));
+    } else {
+     selection.QueueStartMs=null;
     }
    } catch(Exception error){
     active=null;

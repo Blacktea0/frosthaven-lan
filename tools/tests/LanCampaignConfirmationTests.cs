@@ -14,8 +14,10 @@ using Result=FHRL.MultiplayerGameController.Result;
 namespace FHRL {
  public class MultiplayerGameState {
   public string ReadyCheckID;
-  public readonly List<Player> Players=new List<Player>{new Player(),new Player()};
+  public int? PartyLeaderID=0;
+  public readonly List<Player> Players=new List<Player>{new Player{ID=0},new Player{ID=1}};
   public class Player {
+   public int ID;
    public bool Ready;
    public bool IsParticipant=true;
   }
@@ -197,6 +199,15 @@ class LanCampaignConfirmationTests {
   return view;
  }
 
+ static FHMapView GuestInParty(int playerId,int playerCount){
+  var state=new MultiplayerGameState{PartyLeaderID=0};
+  state.Players.Clear();
+  for(int i=0;i<playerCount;i++)state.Players.Add(new MultiplayerGameState.Player{ID=i});
+  var view=new FHMapView{PlayerID=playerId,IsPartyLeader=false,MultiplayerGameState=state};
+  view.Choreographer=new FHMapChoreographer(view);
+  return view;
+ }
+
  static int Main(){
   var harmony=new Harmony("frosthaven.tests.campaign-confirmation");
   try {
@@ -334,6 +345,102 @@ class LanCampaignConfirmationTests {
    offline.MultiplayerGameState.ReadyCheckID="SYNC=ScenarioRewards";
    offline.LateUpdate();
    Require(!offline.Player.Ready,"never starts a second ready check while another one is active");
+
+   long nowMs=1000;
+   var originalClock=LanCampaignConfirmation.NowMs;
+   LanCampaignConfirmation.NowMs=()=>nowMs;
+   try {
+    // 4-player relay: guests queue behind earlier guests and proceed immediately once earlier guests confirm.
+    var g1=GuestInParty(1,4);
+    var g2=GuestInParty(2,4);
+    var g3=GuestInParty(3,4);
+    var g1State=new DistributionViewState(g1);
+    var g2State=new DistributionViewState(g2);
+    var g3State=new DistributionViewState(g3);
+    g1.CurrentModalState=g1State;
+    g2.CurrentModalState=g2State;
+    g3.CurrentModalState=g3State;
+    g1.LateUpdate();
+    g2.LateUpdate();
+    g3.LateUpdate();
+    Require(g1.Player.Ready&&!g2.Player.Ready&&!g3.Player.Ready,
+     "in a 4-player room only the first guest confirms immediately while later guests queue");
+
+    // Host broadcasts guest 1's confirmation to guests 2 and 3.
+    g2.MultiplayerGameState.ReadyCheckID=Distribution;
+    g2.MultiplayerGameState.Players[1].Ready=true;
+    g3.MultiplayerGameState.ReadyCheckID=Distribution;
+    g3.MultiplayerGameState.Players[1].Ready=true;
+    nowMs+=50;
+    g2.LateUpdate();
+    g3.LateUpdate();
+    Require(g2.Player.Ready&&!g3.Player.Ready,
+     "second guest confirms immediately after seeing the first guest ready without waiting for timeout");
+
+    // Host broadcasts guest 2's confirmation to guest 3.
+    g3.MultiplayerGameState.Players[2].Ready=true;
+    nowMs+=50;
+    g3.LateUpdate();
+    Require(g3.Player.Ready,"third guest confirms immediately after seeing earlier guests ready");
+
+    // Distribution reset restarts the queue wait for later guests.
+    g2.MultiplayerGameState.ReadyCheckID=null;
+    g2.MultiplayerGameState.Players[1].Ready=false;
+    g2.Player.Ready=false;
+    g2State._readyCheckPassed=false;
+    g2State.DistributionModule.DoneButton.interactable=true;
+    nowMs+=1000;
+    g2.LateUpdate();
+    Require(!g2.Player.Ready,"after a distribution reset a later guest waits for earlier guests again");
+    g2.MultiplayerGameState.ReadyCheckID=Distribution;
+    g2.MultiplayerGameState.Players[1].Ready=true;
+    g2.LateUpdate();
+    Require(g2.Player.Ready,"after a reset the later guest restores once the earlier guest confirms");
+
+    // Fallback timeout: if guest 1 never confirms (e.g. manual choice), later guests still confirm staggered.
+    var fb2=GuestInParty(2,4);
+    var fb3=GuestInParty(3,4);
+    fb2.CurrentModalState=new DistributionViewState(fb2);
+    fb3.CurrentModalState=new DistributionViewState(fb3);
+    nowMs=5000;
+    fb2.LateUpdate();
+    fb3.LateUpdate();
+    Require(!fb2.Player.Ready&&!fb3.Player.Ready,"later guests wait when earlier guest has not confirmed");
+    nowMs=5000+LanCampaignConfirmation.QueueFallbackStepMs-1;
+    fb2.LateUpdate();
+    fb3.LateUpdate();
+    Require(!fb2.Player.Ready&&!fb3.Player.Ready,"later guests do not fire before their staggered fallback timeout");
+    nowMs=5000+LanCampaignConfirmation.QueueFallbackStepMs;
+    fb2.LateUpdate();
+    fb3.LateUpdate();
+    Require(fb2.Player.Ready&&!fb3.Player.Ready,"second guest falls back after one step while third guest stays staggered");
+    nowMs=5000+2*LanCampaignConfirmation.QueueFallbackStepMs;
+    fb3.LateUpdate();
+    Require(fb3.Player.Ready,"third guest falls back after two steps");
+
+    // Non-participant earlier guest is skipped in queue order.
+    var skip=GuestInParty(2,4);
+    skip.MultiplayerGameState.Players[1].IsParticipant=false;
+    skip.CurrentModalState=new DistributionViewState(skip);
+    nowMs=9000;
+    skip.LateUpdate();
+    Require(skip.Player.Ready,"non-participant earlier guests are skipped when computing queue rank");
+
+    // Manual click while queued is respected as manual.
+    var manualQueued=GuestInParty(2,4);
+    var mqState=new DistributionViewState(manualQueued);
+    manualQueued.CurrentModalState=mqState;
+    nowMs=10000;
+    manualQueued.LateUpdate();
+    Require(!manualQueued.Player.Ready,"queued guest waits initially before manual click");
+    mqState.DistributionModule.DoneButton.UserClick();
+    nowMs=10000+LanCampaignConfirmation.QueueFallbackStepMs;
+    manualQueued.LateUpdate();
+    Require(manualQueued.Player.Ready&&manualQueued.Choreographer.Confirmations==1&&!mqState.DistributionModule.DoneButton.interactable,
+     "manual click while queued keeps stock manual confirmation behavior");
+   } finally {
+    LanCampaignConfirmation.NowMs=originalClock;
+   }
    if(diagnostics.Count!=0)throw new Exception(String.Join(Environment.NewLine,diagnostics));
 
    bool rejected=false;
