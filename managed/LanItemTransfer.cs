@@ -11,6 +11,7 @@ namespace FrosthavenLan {
  public static class LanItemTransfer {
   public const string TransferItemCommand="Campaign.Character.LanTransferItem";
   static Contract active;
+  [ThreadStatic] static object activeEditViewShow;
 
   static readonly Dictionary<string,string[]> Copy=new Dictionary<string,string[]>(StringComparer.OrdinalIgnoreCase){
    {"en",new[]{"Transfer item","Transfer Item","Transfer \"{0}\" from {1} to another character:","Transfer \"{0}\" from {1} to another character (will be unequipped and placed in their inventory):","Transfer","Cancel","Close","Roster","Already owned"}},
@@ -52,7 +53,7 @@ namespace FrosthavenLan {
    internal readonly MethodInfo ExecuteMultiplayerCommand, PostProcessCampaignCommand, IsValidPlayer, GetSlotForCharacter;
    internal readonly MethodInfo MpCampaignControllerGetter, MpGameStateGetter, MpDefRepoGetter;
    internal readonly MethodInfo CommandPlayerIdGetter, CommandGetData;
-   internal readonly FieldInfo CommandName, MpPlayers, MpPartyLeaderId;
+   internal readonly FieldInfo CommandName, MpPlayers;
    internal readonly ConstructorInfo MpResultCtor;
    internal readonly MethodInfo SlotIsValidGetter;
    internal readonly MethodInfo CampaignStateGetter, CampaignDefRepoGetter, CampaignCharControllerGetter;
@@ -69,19 +70,21 @@ namespace FrosthavenLan {
    internal readonly ConstructorInfo LoseItemEventCtor, GainItemEventCtor, GameExceptionCtor, MultiplayerExceptionCtor;
    internal readonly FieldInfo LoseEventChar, LoseEventItem, LoseEventSource;
    internal readonly FieldInfo GainEventChar, GainEventItem, GainEventSource;
-   internal readonly MethodInfo PlayerOwnsCharacter, PlayerOwnsCharacterById;
+   internal readonly MethodInfo PlayerOwnsCharacter, PlayerOwnsCharacterById, GetSlotOwner;
    internal readonly int DowntimePhase, WaitingInOutpost, PartyInParty, PartyRemoved, OneHandWeaponType, TwoHandWeaponType;
 
    // UI layer
    internal readonly MethodInfo StateViewGetter, StateChoreographerGetter;
    internal readonly MethodInfo ViewGameControllerGetter, ViewMpControllerGetter, ViewSelectedCharGetter;
-   internal readonly MethodInfo ViewIsSoloGetter, ViewIsPartyLeaderGetter, ViewPlayerIdGetter, ViewPushState, ViewCurrentModalGetter;
+   internal readonly MethodInfo ViewIsSoloGetter, ViewPlayerIdGetter, ViewPushState, ViewCurrentModalGetter;
    internal readonly MethodInfo ChoreographerExecuteCommand;
    internal readonly MethodInfo EquipViewOnShow, EquipViewInvTooltip, EquipViewEquipTooltip;
    internal readonly FieldInfo EquipViewInvInteractions, EquipViewEquipInteractions;
    internal readonly Type EditViewType;
    internal readonly MethodInfo EditViewOnShow, EditViewInvTooltip, EditViewEquipTooltip;
-   internal readonly FieldInfo EditViewInvInteractions, EditViewEquipInteractions, EditViewReadOnly, EditViewOverrideCharDto, CharDtoId;
+   internal readonly FieldInfo EditViewInvInteractions, EditViewEquipInteractions, EditViewReadOnly, EditViewDontRefresh, EditViewOverrideCharDto, CharDtoId;
+   internal readonly MethodInfo OutpostInvInit;
+   internal readonly FieldInfo OutpostInvParamsTooltip, OutpostInvParamsInteractions;
    internal readonly MethodInfo ShopViewOnShow, ShopViewInvTooltip, ShopViewEquipTooltip;
    internal readonly FieldInfo ShopViewInvInteractions, ShopViewEquipInteractions;
    internal readonly MethodInfo CraftViewOnShow, CraftViewInvTooltip;
@@ -115,7 +118,6 @@ namespace FrosthavenLan {
     ViewMpControllerGetter=RequireGetter(mapView,"MultiplayerGameController");
     ViewSelectedCharGetter=RequireGetter(mapView,"SelectedCharacter");
     ViewIsSoloGetter=RequireGetter(mapView,"IsSoloGame",typeof(bool));
-    ViewIsPartyLeaderGetter=RequireGetter(mapView,"IsPartyLeader",typeof(bool));
     ViewPlayerIdGetter=RequireGetter(mapView,"PlayerID");
     ViewPushState=RequireExactMethod(mapView,"PushState",typeof(void),mapViewState,typeof(bool));
     var currentModalProp=AccessTools.Property(mapView,"CurrentModalState");
@@ -140,7 +142,6 @@ namespace FrosthavenLan {
     MpPlayers=RequireField(mpStateType,"Players");
     if(!typeof(IList).IsAssignableFrom(MpPlayers.FieldType))
      throw new NotSupportedException("Unsupported MultiplayerGameState.Players type");
-    MpPartyLeaderId=RequireField(mpStateType,"PartyLeaderID");
 
     var defRepoType=MpDefRepoGetter.ReturnType;
     CommandName=RequireField(mpCommandType,"Name",typeof(string));
@@ -241,6 +242,7 @@ namespace FrosthavenLan {
     var mpUtils=game.GetType("FHMultiplayerUtils",false);
     PlayerOwnsCharacterById=mpUtils==null?null:AccessTools.Method(mpUtils,"PlayerOwnsCharacter",new[]{mpControllerType,playerIdType,CharacterIdType});
     PlayerOwnsCharacter=mpUtils==null?null:AccessTools.Method(mpUtils,"PlayerOwnsCharacter",new[]{mpControllerType,playerIdType,charType});
+    GetSlotOwner=mpUtils==null?null:AccessTools.Method(mpUtils,"GetSlotOwner",new[]{mpControllerType,GetSlotForCharacter.ReturnType});
 
     // UI layer
     StateViewGetter=RequireGetter(mapViewState,"View",mapView);
@@ -273,9 +275,22 @@ namespace FrosthavenLan {
      EditViewInvInteractions=AccessTools.Field(editView,"_heroInventoryElementInteractions");
      EditViewEquipInteractions=AccessTools.Field(editView,"_equipmentElementInteractions");
      EditViewReadOnly=AccessTools.Field(editView,"_readOnly");
+     EditViewDontRefresh=AccessTools.Field(editView,"_dontRefresh");
      EditViewOverrideCharDto=AccessTools.Field(editView,"_overrideCharacterDTO");
      if(EditViewOverrideCharDto!=null)
       CharDtoId=AccessTools.Field(EditViewOverrideCharDto.FieldType,"CharacterID");
+    }
+
+    var outpostInv=game.GetType("FHGUI.Modules.OutpostInventoryViewModule",false);
+    if(outpostInv!=null){
+     OutpostInvInit=AccessTools.Method(outpostInv,"Init");
+     if(OutpostInvInit!=null&&OutpostInvInit.GetParameters().Length==1){
+      var paramsType=OutpostInvInit.GetParameters()[0].ParameterType;
+      OutpostInvParamsTooltip=AccessTools.Field(paramsType,"TooltipParams");
+      OutpostInvParamsInteractions=AccessTools.Field(paramsType,"ElementInteractionEvents");
+     } else {
+      OutpostInvInit=null;
+     }
     }
 
     var shopView=game.GetType("FHGUI.States.ShopViewState",false);
@@ -496,11 +511,17 @@ namespace FrosthavenLan {
     harmony.Patch(contract.EquipViewInvTooltip,postfix:new HarmonyMethod(typeof(LanItemTransfer),"AfterTooltipParams"));
     harmony.Patch(contract.EquipViewEquipTooltip,postfix:new HarmonyMethod(typeof(LanItemTransfer),"AfterTooltipParams"));
     if(contract.EditViewOnShow!=null&&contract.EditViewInvInteractions!=null&&contract.EditViewEquipInteractions!=null){
-     harmony.Patch(contract.EditViewOnShow,prefix:new HarmonyMethod(typeof(LanItemTransfer),"BeforeEditViewShow"));
+     harmony.Patch(
+      contract.EditViewOnShow,
+      prefix:new HarmonyMethod(typeof(LanItemTransfer),"BeforeEditViewShow"),
+      finalizer:new HarmonyMethod(typeof(LanItemTransfer),"FinalizeEditViewShow")
+     );
      if(contract.EditViewInvTooltip!=null)
       harmony.Patch(contract.EditViewInvTooltip,postfix:new HarmonyMethod(typeof(LanItemTransfer),"AfterTooltipParams"));
      if(contract.EditViewEquipTooltip!=null)
       harmony.Patch(contract.EditViewEquipTooltip,postfix:new HarmonyMethod(typeof(LanItemTransfer),"AfterTooltipParams"));
+     if(contract.OutpostInvInit!=null&&contract.OutpostInvParamsTooltip!=null&&contract.OutpostInvParamsInteractions!=null)
+      harmony.Patch(contract.OutpostInvInit,prefix:new HarmonyMethod(typeof(LanItemTransfer),"BeforeOutpostInventoryInit"));
     }
     if(contract.ShopViewOnShow!=null&&contract.ShopViewInvInteractions!=null&&contract.ShopViewEquipInteractions!=null){
      harmony.Patch(contract.ShopViewOnShow,prefix:new HarmonyMethod(typeof(LanItemTransfer),"BeforeShopViewShow"));
@@ -517,7 +538,15 @@ namespace FrosthavenLan {
     if(contract.EquipContainerInit!=null&&contract.EquipContainerOnRightClick!=null&&contract.EquipContainerInteractions!=null
      &&contract.EquipContainerSlots!=null&&contract.EquipContainerSmallItems!=null&&contract.EquipSlotDataGetter!=null
      &&contract.EquipSlotOnRightClick!=null){
-     harmony.Patch(contract.EquipContainerInit,postfix:new HarmonyMethod(typeof(LanItemTransfer),"AfterEquipmentContainerInit"));
+     var initParams=contract.EquipContainerInit.GetParameters();
+     var equipPrefix=initParams.Length==7&&initParams[6].ParameterType==contract.EquipViewEquipInteractions.FieldType
+      ?new HarmonyMethod(typeof(LanItemTransfer),"BeforeEquipmentContainerInit")
+      :null;
+     harmony.Patch(
+      contract.EquipContainerInit,
+      prefix:equipPrefix,
+      postfix:new HarmonyMethod(typeof(LanItemTransfer),"AfterEquipmentContainerInit")
+     );
     }
    } catch(Exception error){
     active=null;
@@ -635,6 +664,11 @@ namespace FrosthavenLan {
    return true;
   }
 
+  static bool IsSlotOwnedByAnyPlayer(Contract contract,object mpController,object slot){
+   if(contract.GetSlotOwner==null)return true;
+   return InvokeUnwrapped(contract.GetSlotOwner,null,mpController,slot)!=null;
+  }
+
   static void VerifyPlayerAuthority(Contract contract,object mpController,object playerId,object fromChar,object fromId){
    var mpState=InvokeUnwrapped(contract.MpGameStateGetter,mpController);
    var players=(IList)contract.MpPlayers.GetValue(mpState);
@@ -642,15 +676,10 @@ namespace FrosthavenLan {
 
    var slot=InvokeUnwrapped(contract.GetSlotForCharacter,mpController,fromChar);
    bool hasSlot=(bool)InvokeUnwrapped(contract.SlotIsValidGetter,slot);
-   if(hasSlot){
-    if(!DoesPlayerOwnCharacter(contract,mpController,playerId,fromChar,fromId))
-     throw contract.CreateMultiplayerException("Player does not control the source character for item transfer");
-    return;
-   }
-
-   var leader=contract.MpPartyLeaderId.GetValue(mpState);
-   if(leader==null||!Equals(leader,playerId))
-    throw contract.CreateMultiplayerException("Only the party leader can transfer items from a roster character");
+   if(!hasSlot)return;
+   if(DoesPlayerOwnCharacter(contract,mpController,playerId,fromChar,fromId))return;
+   if(!IsSlotOwnedByAnyPlayer(contract,mpController,slot))return;
+   throw contract.CreateMultiplayerException("Player does not control the source character for item transfer");
   }
 
   static void EnforceHandSlotLimit(Contract contract,object charController,object character){
@@ -730,13 +759,18 @@ namespace FrosthavenLan {
    if((bool)contract.ViewIsSoloGetter.Invoke(view,null))return true;
    var mpController=contract.ViewMpControllerGetter.Invoke(view,null);
    if(mpController==null)return false;
-   var playerId=contract.ViewPlayerIdGetter.Invoke(view,null);
    var slot=contract.GetSlotForCharacter.Invoke(mpController,new object[]{sourceChar});
    bool hasSlot=(bool)contract.SlotIsValidGetter.Invoke(slot,null);
-   if(hasSlot){
-    return DoesPlayerOwnCharacter(contract,mpController,playerId,sourceChar,null);
-   }
-   return (bool)contract.ViewIsPartyLeaderGetter.Invoke(view,null);
+   if(!hasSlot)return true;
+   var playerId=contract.ViewPlayerIdGetter.Invoke(view,null);
+   if(DoesPlayerOwnCharacter(contract,mpController,playerId,sourceChar,null))return true;
+   return !IsSlotOwnedByAnyPlayer(contract,mpController,slot);
+  }
+
+  static bool IsEditViewReadOnly(Contract contract,object viewState,object sourceChar){
+   if(contract.EditViewType==null||!contract.EditViewType.IsInstanceOfType(viewState))return false;
+   if(contract.EditViewReadOnly!=null&&(bool)contract.EditViewReadOnly.GetValue(viewState))return true;
+   return sourceChar!=null&&Convert.ToInt32(contract.CharPartyState.GetValue(sourceChar))==contract.PartyRemoved;
   }
 
   static bool CanShowTransferUi(Contract contract,object viewState,out object view,out object campaignController,out object campaignState,out object sourceChar,out List<object> targets){
@@ -744,7 +778,7 @@ namespace FrosthavenLan {
    targets=null;
    if(contract==null||viewState==null||!contract.IsEnabled())return false;
    bool isEditView=contract.EditViewType!=null&&contract.EditViewType.IsInstanceOfType(viewState);
-   if(isEditView&&contract.EditViewReadOnly!=null&&(bool)contract.EditViewReadOnly.GetValue(viewState))return false;
+   if(isEditView&&contract.EditViewDontRefresh!=null&&(bool)contract.EditViewDontRefresh.GetValue(viewState))return false;
    view=contract.StateViewGetter.Invoke(viewState,null);
    if(view==null)return false;
    campaignController=contract.ViewGameControllerGetter.Invoke(view,null);
@@ -815,11 +849,13 @@ namespace FrosthavenLan {
    }
   }
 
-  public static void BeforeEditViewShow(object __instance){
+  public static void BeforeEditViewShow(object __instance,out object __state){
+   __state=activeEditViewShow;
    var contract=active;
    if(contract==null||__instance==null)return;
    try {
     if(!contract.IsEnabled())return;
+    activeEditViewShow=__instance;
     BindInteractions(
      contract,
      __instance,
@@ -827,8 +863,58 @@ namespace FrosthavenLan {
      contract.EditViewEquipInteractions.GetValue(__instance)
     );
    } catch(Exception error){
+    activeEditViewShow=__state;
     active=null;
     contract.Diagnostic("Character item transfer edit UI disabled: "+error);
+   }
+  }
+
+  public static void FinalizeEditViewShow(object __state){
+   activeEditViewShow=__state;
+  }
+
+  public static void BeforeOutpostInventoryInit(object[] __args){
+   var contract=active;
+   var editView=activeEditViewShow;
+   if(contract==null||editView==null||__args==null||__args.Length<1||__args[0]==null)return;
+   try {
+    if(!contract.IsEnabled())return;
+    var setupData=__args[0];
+    var existingInteractions=contract.OutpostInvParamsInteractions.GetValue(setupData);
+    var existingTooltip=contract.OutpostInvParamsTooltip.GetValue(setupData);
+    if(existingInteractions!=null&&existingTooltip!=null)return;
+    object view, campaignController, campaignState, sourceChar;
+    List<object> targets;
+    if(!CanShowTransferUi(contract,editView,out view,out campaignController,out campaignState,out sourceChar,out targets))return;
+    if(existingInteractions==null){
+     var interactions=contract.EditViewInvInteractions.GetValue(editView);
+     if(interactions!=null)contract.OutpostInvParamsInteractions.SetValue(setupData,interactions);
+    }
+    if(existingTooltip==null&&contract.EditViewInvTooltip!=null){
+     var tooltipDelegate=Delegate.CreateDelegate(contract.OutpostInvParamsTooltip.FieldType,editView,contract.EditViewInvTooltip);
+     contract.OutpostInvParamsTooltip.SetValue(setupData,tooltipDelegate);
+    }
+    __args[0]=setupData;
+   } catch(Exception error){
+    active=null;
+    contract.Diagnostic("Character item transfer roster inventory hook disabled: "+error);
+   }
+  }
+
+  public static void BeforeEquipmentContainerInit(ref object __6){
+   var contract=active;
+   var editView=activeEditViewShow;
+   if(contract==null||editView==null||__6!=null)return;
+   try {
+    if(!contract.IsEnabled())return;
+    object view, campaignController, campaignState, sourceChar;
+    List<object> targets;
+    if(!CanShowTransferUi(contract,editView,out view,out campaignController,out campaignState,out sourceChar,out targets))return;
+    var interactions=contract.EditViewEquipInteractions.GetValue(editView);
+    if(interactions!=null)__6=interactions;
+   } catch(Exception error){
+    active=null;
+    contract.Diagnostic("Character item transfer roster equipment hook disabled: "+error);
    }
   }
 
@@ -903,15 +989,21 @@ namespace FrosthavenLan {
     if(!CharacterOwnsItem(contract,sourceChar,itemId))return;
 
     var data=contract.TooltipParamsData.GetValue(__result);
-    var oldHints=contract.TooltipDataHints.GetValue(data) as Array;
-    int oldLen=oldHints==null?0:oldHints.Length;
-    var newHints=Array.CreateInstance(contract.TooltipHintType,oldLen+1);
-    if(oldLen>0)Array.Copy(oldHints,newHints,oldLen);
-
     var hint=Activator.CreateInstance(contract.TooltipHintType);
     contract.TooltipHintText.SetValue(hint,contract.FormatHint(Text(contract,TextHint)));
     contract.TooltipHintIsAction.SetValue(hint,true);
-    newHints.SetValue(hint,oldLen);
+
+    Array newHints;
+    if(IsEditViewReadOnly(contract,__instance,sourceChar)){
+     newHints=Array.CreateInstance(contract.TooltipHintType,1);
+     newHints.SetValue(hint,0);
+    } else {
+     var oldHints=contract.TooltipDataHints.GetValue(data) as Array;
+     int oldLen=oldHints==null?0:oldHints.Length;
+     newHints=Array.CreateInstance(contract.TooltipHintType,oldLen+1);
+     if(oldLen>0)Array.Copy(oldHints,newHints,oldLen);
+     newHints.SetValue(hint,oldLen);
+    }
 
     contract.TooltipDataHints.SetValue(data,newHints);
     contract.TooltipParamsData.SetValue(__result,data);

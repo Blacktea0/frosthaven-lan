@@ -227,6 +227,7 @@ namespace FHRL {
 public static class FHMultiplayerUtils {
  public static readonly Dictionary<CharacterID,PlayerID> CharacterOwners=new Dictionary<CharacterID,PlayerID>();
  public static readonly Dictionary<CharacterState,PlayerID> ClientCharacterRefs=new Dictionary<CharacterState,PlayerID>();
+ public static readonly Dictionary<PartySlotID,MultiplayerGameState.Player> SlotOwners=new Dictionary<PartySlotID,MultiplayerGameState.Player>();
  public static bool PlayerOwnsCharacter(MultiplayerGameController controller,PlayerID playerId,CharacterState character){
   PlayerID owner;
   return character!=null&&ClientCharacterRefs.TryGetValue(character,out owner)&&owner.Equals(playerId);
@@ -234,6 +235,10 @@ public static class FHMultiplayerUtils {
  public static bool PlayerOwnsCharacter(MultiplayerGameController controller,PlayerID playerId,CharacterID characterId){
   PlayerID owner;
   return characterId!=null&&characterId.IsValid&&CharacterOwners.TryGetValue(characterId,out owner)&&owner.Equals(playerId);
+ }
+ public static MultiplayerGameState.Player GetSlotOwner(MultiplayerGameController controller,PartySlotID slotId){
+  MultiplayerGameState.Player owner;
+  return SlotOwners.TryGetValue(slotId,out owner)?owner:null;
  }
 }
 
@@ -326,6 +331,7 @@ namespace FHGUI.DTO {
 
 namespace FHGUI.Common.Tooltips {
  public sealed class FHItemTooltip {
+  public delegate ItemTooltipParams ItemTooltipParamsFunc(ItemDataDTO item);
   public struct ItemTooltipHint {
    public string Text;
    public bool IsAction;
@@ -358,6 +364,18 @@ namespace FHGUI.Modules {
   public Action<UIOutpostEquipmentItemElement> _onRightClick;
   public void TriggerRightClick(){
    if(_onRightClick!=null)_onRightClick(this);
+  }
+ }
+ public sealed class OutpostInventoryViewModule {
+  public struct Params {
+   public IEnumerable<ItemDataDTO> Items;
+   public FHItemTooltip.ItemTooltipParamsFunc TooltipParams;
+   public UIItemElementInteractionEvents ElementInteractionEvents;
+  }
+  public Params LastParams;
+  [MethodImpl(MethodImplOptions.NoInlining)]
+  public void Init(Params setupData){
+   LastParams=setupData;
   }
  }
 }
@@ -455,11 +473,26 @@ namespace FHGUI.States {
  public sealed class EditCharacterViewState:FHMapViewState {
   public UIItemElementInteractionEvents _heroInventoryElementInteractions=new UIItemElementInteractionEvents();
   public UIItemInteractionEvents _equipmentElementInteractions=new UIItemInteractionEvents();
+  public OutpostInventoryViewModule EquipmentInventoryView=new OutpostInventoryViewModule();
+  public FHGUI.Elements.UIEquipmentContainerElement EquipmentContainer=new FHGUI.Elements.UIEquipmentContainerElement();
   public CharacterDataDTO _overrideCharacterDTO;
   public bool _readOnly;
+  public bool _dontRefresh;
   public int ShowCount;
   [MethodImpl(MethodImplOptions.NoInlining)]
-  public void OnShow(){ShowCount++;}
+  public void OnShow(){
+   ShowCount++;
+   bool canEdit=!_readOnly;
+   EquipmentInventoryView.Init(new OutpostInventoryViewModule.Params{
+    TooltipParams=canEdit?new FHItemTooltip.ItemTooltipParamsFunc(InventoryTooltipParams):null,
+    ElementInteractionEvents=canEdit?_heroInventoryElementInteractions:null
+   });
+   EquipmentContainer.Init(
+    null,3,2,3,2,
+    new FHItemTooltip.ItemTooltipParamsFunc(EquipmentTooltipParams),
+    canEdit?_equipmentElementInteractions:null
+   );
+  }
   [MethodImpl(MethodImplOptions.NoInlining)]
   public FHItemTooltip.ItemTooltipParams InventoryTooltipParams(ItemDataDTO item){
    return new FHItemTooltip.ItemTooltipParams{
@@ -566,10 +599,13 @@ class LanItemTransferTests {
 
    FHMultiplayerUtils.CharacterOwners.Clear();
    FHMultiplayerUtils.ClientCharacterRefs.Clear();
+   FHMultiplayerUtils.SlotOwners.Clear();
    FHMultiplayerUtils.CharacterOwners[BannerSpear.ID]=HostId;
    FHMultiplayerUtils.CharacterOwners[Blinkblade.ID]=GuestId;
    FHMultiplayerUtils.ClientCharacterRefs[BannerSpear]=HostId;
    FHMultiplayerUtils.ClientCharacterRefs[Blinkblade]=GuestId;
+   FHMultiplayerUtils.SlotOwners[new PartySlotID(1)]=new MultiplayerGameState.Player{ID=HostId};
+   FHMultiplayerUtils.SlotOwners[new PartySlotID(2)]=new MultiplayerGameState.Player{ID=GuestId};
 
    Choreographer.Controller=MpController;
    Choreographer.CurrentPlayerId=HostId;
@@ -670,25 +706,34 @@ class LanItemTransferTests {
    ExpectThrows<FHGameException>(()=>fx.Transfer(fx.BannerSpear.ID,fx.RosterDrifter.ID,fx.Boots.ID),"rejects transfer during unresolved outpost attack");
   }
 
-  // 4. Multiplayer ownership checks (including Nullable<PlayerID> PartyLeaderID)
+  // 4. Multiplayer ownership checks (own characters + uncontrolled roster/unassigned characters)
   {
    var fx=new Fixture();
    fx.MpState.Players.Add(new MultiplayerGameState.Player{ID=fx.GuestId});
    fx.BannerSpear.TuckedItemIDs.Add(fx.Boots.ID);
    fx.Blinkblade.TuckedItemIDs.Add(fx.Potion.ID);
    fx.RosterDrifter.TuckedItemIDs.Add(fx.Sword.ID);
+   fx.RosterDrifter.TuckedItemIDs.Add(fx.Shield.ID);
 
    ExpectThrows<FHMultiplayerException>(()=>fx.Transfer(fx.BannerSpear.ID,fx.Blinkblade.ID,fx.Boots.ID,fx.GuestId),"guest cannot transfer from host's party character");
-   ExpectThrows<FHMultiplayerException>(()=>fx.Transfer(fx.RosterDrifter.ID,fx.Blinkblade.ID,fx.Sword.ID,fx.GuestId),"guest cannot transfer from roster character");
    ExpectThrows<FHMultiplayerException>(()=>fx.Transfer(fx.BannerSpear.ID,fx.Blinkblade.ID,fx.Boots.ID,new PlayerID(99)),"unknown player rejected with unwrapped FHMultiplayerException");
 
    // Guest owns Blinkblade -> allowed to transfer out of Blinkblade to anyone
    fx.Transfer(fx.Blinkblade.ID,fx.RosterDrifter.ID,fx.Potion.ID,fx.GuestId);
    Require(fx.RosterDrifter.TuckedItemIDs.Contains(fx.Potion.ID),"guest can transfer from own character to roster character");
 
-   // Host is PartyLeaderID (Nullable<PlayerID>) -> allowed to transfer out of RosterDrifter
+   // Roster character has no controlling player -> both guest and host can transfer out of it
+   fx.Transfer(fx.RosterDrifter.ID,fx.Blinkblade.ID,fx.Shield.ID,fx.GuestId);
+   Require(!fx.RosterDrifter.TuckedItemIDs.Contains(fx.Shield.ID)&&fx.Blinkblade.TuckedItemIDs.Contains(fx.Shield.ID),"guest can transfer from uncontrolled roster character");
+
    fx.Transfer(fx.RosterDrifter.ID,fx.BannerSpear.ID,fx.Sword.ID,fx.HostId);
-   Require(fx.BannerSpear.TuckedItemIDs.Contains(fx.Sword.ID),"party leader can transfer from roster character");
+   Require(!fx.RosterDrifter.TuckedItemIDs.Contains(fx.Sword.ID)&&fx.BannerSpear.TuckedItemIDs.Contains(fx.Sword.ID),"host can transfer from uncontrolled roster character");
+
+   // Unassigned party slot (slot has no owner) -> any player can transfer out of it
+   FHMultiplayerUtils.SlotOwners.Remove(new PartySlotID(1));
+   fx.Transfer(fx.BannerSpear.ID,fx.Blinkblade.ID,fx.Boots.ID,fx.GuestId);
+   Require(!fx.BannerSpear.TuckedItemIDs.Contains(fx.Boots.ID)&&fx.Blinkblade.TuckedItemIDs.Contains(fx.Boots.ID),"guest can transfer from unassigned party slot character");
+   FHMultiplayerUtils.SlotOwners[new PartySlotID(1)]=new MultiplayerGameState.Player{ID=fx.HostId};
 
    // Authoritative server state holds cloned CharacterState instances not present in ClientCharacterRefs
    var serverBanner=new CharacterState(fx.BannerSpear.ID.ID,"Anya",CharacterPartyStateType.InParty,fx.BannerSpear.ClassDef,fx.Repo);
@@ -847,24 +892,75 @@ class LanItemTransferTests {
    var editEqTip=fx.EditView.EquipmentTooltipParams(swordDto);
    Require(editEqTip.Data.Hints.Length==2&&editEqTip.Data.Hints[1].Text=="<sprite name=RightKey> 转移装备","edit character equipment tooltip appends transfer hint");
 
-   // Read-only EditCharacterViewState suppresses hint and right-click
+   // Read-only EditCharacterViewState with _dontRefresh=true (e.g. retired/static inspect) suppresses hint and right-click
    fx.EditView._readOnly=true;
-   Require(fx.EditView.InventoryTooltipParams(bootsDto).Data.Hints.Length==1,"read-only edit view omits transfer hint");
+   fx.EditView._dontRefresh=true;
+   fx.EditView.OnShow();
+   Require(fx.EditView.EquipmentInventoryView.LastParams.ElementInteractionEvents==null&&fx.EditView.EquipmentInventoryView.LastParams.TooltipParams==null,"non-refreshing read-only edit view keeps stock null inventory hooks");
+   Require(fx.EditView.EquipmentContainer._interactionEvents==null,"non-refreshing read-only edit view keeps stock null equipment interactions");
+   Require(fx.EditView.InventoryTooltipParams(bootsDto).Data.Hints.Length==1,"non-refreshing read-only edit view omits transfer hint");
    fx.EditView._heroInventoryElementInteractions.OnRightClick(new UIOutpostItemElement{ItemID=fx.Boots.ID,ItemData=bootsDto,IsEmpty=false});
-   Require(fx.View.PushedModals.Count==0,"read-only edit view ignores right-click");
+   Require(fx.View.PushedModals.Count==0,"non-refreshing read-only edit view ignores right-click");
 
-   // Override character DTO (e.g. roster character) transfers from override character instead of SelectedCharacter
-   fx.EditView._readOnly=false;
+   // Real Frosthaven flow: opening a roster character from ManageRosterViewState opens EditCharacterViewState with _readOnly=true, _dontRefresh=false, _overrideCharacterDTO=rosterChar
+   fx.RosterDrifter.EquipedItemIDs.Add(fx.Shield.ID);
+   fx.EditView._readOnly=true;
+   fx.EditView._dontRefresh=false;
    fx.EditView._overrideCharacterDTO=new CharacterDataDTO{CharacterID=fx.RosterDrifter.ID,Name="Cora"};
    var daggerDto=new ItemDataDTO{ID=fx.Dagger.ID,NameLocalized="铁匕首"};
-   Require(fx.EditView.InventoryTooltipParams(daggerDto).Data.Hints.Length==2,"override roster character sees transfer hint for own item");
-   Require(fx.EditView.InventoryTooltipParams(bootsDto).Data.Hints.Length==1,"override roster character does not see transfer hint for SelectedCharacter's item");
-   fx.EditView._heroInventoryElementInteractions.OnRightClick(new UIOutpostItemElement{ItemID=fx.Dagger.ID,ItemData=daggerDto,IsEmpty=false});
-   Require(fx.View.PushedModals.Count==1,"override roster character right-click opens transfer modal");
+   var shieldDto=new ItemDataDTO{ID=fx.Shield.ID,NameLocalized="鸢盾"};
+   var rosterEquipSlot=new UIOutpostEquipmentItemElement{Data=shieldDto};
+   fx.EditView.EquipmentContainer._equipmentSlots.Add(rosterEquipSlot);
+
+   // Test as multiplayer guest (non-leader) viewing an uncontrolled roster character in Outpost Downtime
+   fx.MpState.Players.Add(new MultiplayerGameState.Player{ID=fx.GuestId});
+   fx.View.IsSoloGame=false;
+   fx.View.IsPartyLeader=false;
+   fx.View.PlayerID=fx.GuestId;
+   fx.Choreographer.CurrentPlayerId=fx.GuestId;
+
+   fx.EditView.OnShow();
+   Require(fx.EditView.EquipmentInventoryView.LastParams.ElementInteractionEvents==fx.EditView._heroInventoryElementInteractions,"read-only roster edit view injects inventory interactions for transfer");
+   Require(fx.EditView.EquipmentInventoryView.LastParams.TooltipParams!=null,"read-only roster edit view injects inventory tooltip callback for transfer");
+   Require(fx.EditView.EquipmentContainer._interactionEvents==fx.EditView._equipmentElementInteractions,"read-only roster edit view injects equipment interactions for transfer");
+   Require(rosterEquipSlot._onRightClick!=null,"read-only roster edit view wires equipment slot right-click");
+
+   // Read-only tooltips show ONLY the transfer hint (no misleading Equip/Unequip hint)
+   var rosterInvTip=fx.EditView.EquipmentInventoryView.LastParams.TooltipParams(daggerDto);
+   Require(rosterInvTip.Data.Hints.Length==1&&rosterInvTip.Data.Hints[0].Text=="<sprite name=RightKey> 转移装备","read-only roster inventory tooltip shows only transfer hint");
+   var rosterEqTip=fx.EditView.EquipmentTooltipParams(shieldDto);
+   Require(rosterEqTip.Data.Hints.Length==1&&rosterEqTip.Data.Hints[0].Text=="<sprite name=RightKey> 转移装备","read-only roster equipment tooltip shows only transfer hint");
+   Require(fx.EditView.InventoryTooltipParams(bootsDto).Data.Hints.Length==1&&fx.EditView.InventoryTooltipParams(bootsDto).Data.Hints[0].Text=="Equip","override roster character does not see transfer hint for SelectedCharacter's item");
+
+   // Guest transfers tucked item from roster character via inventory right-click
+   fx.EditView.EquipmentInventoryView.LastParams.ElementInteractionEvents.OnRightClick(new UIOutpostItemElement{ItemID=fx.Dagger.ID,ItemData=daggerDto,IsEmpty=false});
+   Require(fx.View.PushedModals.Count==1,"guest right-click on read-only roster inventory opens transfer modal");
    var rosterModal=(GenericListModalViewState)fx.View.PushedModals[0];
    fx.View.CurrentModalState=null;
    rosterModal.OnResult(rosterModal.Items[0]); // BannerSpear (InParty)
-   Require(!fx.RosterDrifter.TuckedItemIDs.Contains(fx.Dagger.ID)&&fx.BannerSpear.TuckedItemIDs.Contains(fx.Dagger.ID),"override roster character transfer moves item to selected recipient");
+   Require(!fx.RosterDrifter.TuckedItemIDs.Contains(fx.Dagger.ID)&&fx.BannerSpear.TuckedItemIDs.Contains(fx.Dagger.ID),"guest transfers tucked item from read-only roster character");
+
+   // Guest transfers equipped item from roster character via equipment slot right-click
+   rosterEquipSlot.TriggerRightClick();
+   Require(fx.View.PushedModals.Count==2,"guest right-click on read-only roster equipment slot opens transfer modal");
+   var rosterEqModal=(GenericListModalViewState)fx.View.PushedModals[1];
+   fx.View.CurrentModalState=null;
+   rosterEqModal.OnResult(rosterEqModal.Items[1]); // Blinkblade (InParty)
+   Require(!fx.RosterDrifter.EquipedItemIDs.Contains(fx.Shield.ID)&&fx.Blinkblade.TuckedItemIDs.Contains(fx.Shield.ID),"guest transfers equipped item from read-only roster character");
+
+   // Guest viewing host's owned character in read-only EditCharacterViewState still gets no transfer hooks
+   fx.EditView._overrideCharacterDTO=new CharacterDataDTO{CharacterID=fx.BannerSpear.ID,Name="Ayla"};
+   fx.EditView.OnShow();
+   Require(fx.EditView.EquipmentInventoryView.LastParams.ElementInteractionEvents==null&&fx.EditView.EquipmentInventoryView.LastParams.TooltipParams==null,"guest viewing host character in read-only edit view keeps null inventory hooks");
+   Require(fx.EditView.EquipmentContainer._interactionEvents==null,"guest viewing host character in read-only edit view keeps null equipment interactions");
+
+   // Restore solo view for remaining sub-checks
+   fx.View.IsSoloGame=true;
+   fx.View.IsPartyLeader=true;
+   fx.View.PlayerID=fx.HostId;
+   fx.Choreographer.CurrentPlayerId=fx.HostId;
+   fx.EditView._readOnly=false;
+   fx.EditView._overrideCharacterDTO=null;
 
    // CraftingViewState inventory tooltip and right-click
    fx.CraftView.OnShow();
@@ -872,8 +968,8 @@ class LanItemTransferTests {
    Require(fx.CraftView._heroInventoryElementInteractions.OnRightClick!=null&&fx.CraftView._heroInventoryElementInteractions.OnRightClick.GetInvocationList().Length==1,"crafting inventory right-click bound once");
    Require(fx.CraftView.InventoryTooltipParams(bootsDto).Data.Hints.Length==2,"crafting inventory tooltip appends transfer hint");
    fx.CraftView._heroInventoryElementInteractions.OnRightClick(new UIOutpostItemElement{ItemID=fx.Boots.ID,ItemData=bootsDto,IsEmpty=false});
-   Require(fx.View.PushedModals.Count==2,"crafting inventory right-click opens transfer modal");
-   var craftModal=(GenericListModalViewState)fx.View.PushedModals[1];
+   Require(fx.View.PushedModals.Count==3,"crafting inventory right-click opens transfer modal");
+   var craftModal=(GenericListModalViewState)fx.View.PushedModals[2];
    fx.View.CurrentModalState=null;
    craftModal.OnResult(craftModal.Items[0]);
    Require(!fx.BannerSpear.TuckedItemIDs.Contains(fx.Boots.ID)&&fx.Blinkblade.TuckedItemIDs.Contains(fx.Boots.ID),"crafting right-click transfer moves item");
@@ -891,7 +987,7 @@ class LanItemTransferTests {
    container.Init(null,3,2,3,2,null,fx.EditView._equipmentElementInteractions);
    Require(swordSlot._onRightClick!=null&&smallSlot._onRightClick!=null&&emptySlot._onRightClick==null,"equipment container Init wires right-click only on populated slots");
    swordSlot.TriggerRightClick();
-   Require(fx.View.PushedModals.Count==3,"center equipment slot right-click opens transfer modal");
+   Require(fx.View.PushedModals.Count==4,"center equipment slot right-click opens transfer modal");
    fx.View.CurrentModalState=null;
    container.Init(null,3,2,3,2,null,null);
    Require(swordSlot._onRightClick==null,"equipment container Init with null interactions leaves right-click unbound");
