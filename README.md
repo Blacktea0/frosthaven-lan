@@ -38,7 +38,7 @@ In LAN campaigns, clients automatically click the sole available confirmation on
 
 During outpost downtime, left-click a resource icon in the top bar to add 10. Gold belongs to the selected character. Lumber, metal and hide also go to that character. The six herbs go to the outpost. In multiplayer, use the same launcher version on every machine. You cannot change another player's assigned character.
 
-Unlocked equipment at the merchant stays available to other characters after the last copy sells. Each character can still own only one copy. Prices, trading allowances, unlock conditions, crafting and brewing rules still apply.
+After the last copy of an unlocked item is bought or crafted, other characters can still buy it at the merchant or craft it at the workshop, respectively. Each character can own only one copy. Prices, trading allowances, required materials and component items still apply. Brewing is unchanged. Selling surplus copies does not increase the original stock.
 
 ### Screenshots
 
