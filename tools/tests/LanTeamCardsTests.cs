@@ -7,7 +7,9 @@ using ScenarioRuleLibrary;
 
 namespace ScenarioRuleLibrary {
  public class CActor { public object Owner; public bool Local; }
- public class CPlayerActor:CActor { public CardsHandUI Hand=new CardsHandUI(); }
+ public class CPlayerActor:CActor {
+  public CardsHandUI Hand=new CardsHandUI();
+ }
  public static class PhaseManager { public static bool IsInCardsSelectionPhase {get;set;} }
 }
 public static class FFSNetwork {
@@ -28,6 +30,14 @@ public class AbilityCardUI {
  public AbilityCardUI(){AbilityCard=new Card();}
 }
 public class Card {}
+public class Anchor {
+ public Anchor Parent;
+ public void SetParent(Anchor value){Parent=value;}
+}
+public class ActorStatPanel:Singleton<ActorStatPanel>{
+ readonly Anchor slot=new Anchor();
+ public Anchor PlayerCardsAnchor {get{return slot;}}
+}
 public class CardsHandUI {
  public List<AbilityCardUI> SelectedCards {get;set;}
  public List<Card> Round=new List<Card>(),Previous=new List<Card>(),Visible=new List<Card>();
@@ -38,7 +48,7 @@ public class CardsHandUI {
   Previous.Add(All[2].AbilityCard);
  }
  [MethodImpl(MethodImplOptions.NoInlining)]
- public void PreviewActionCards(object holder){
+ public void PreviewActionCards(Anchor holder){
   foreach(var ui in All)
    if(Round.Contains(ui.AbilityCard)||Previous.Contains(ui.AbilityCard))Visible.Add(ui.AbilityCard);
  }
@@ -53,7 +63,7 @@ public class CardsHandManager:Singleton<CardsHandManager> {
  public int Shows;
  public CardsHandUI GetHand(CPlayerActor actor,bool fail){return actor.Hand;}
  public bool IsShowingPlayerHand(CPlayerActor actor){return false;}
- public void Preview(CPlayerActor actor,object holder){
+ public void Preview(CPlayerActor actor,Anchor holder){
   Shows++;
   previewHand=actor.Hand;
   previewHand.PreviewActionCards(holder);
@@ -67,7 +77,7 @@ public class CardsHandManager:Singleton<CardsHandManager> {
 public class InitiativeTrackPlayerBehaviourExtension {
  public InitiativeTrackPlayerBehaviourExtension Base {get{return this;}}
  public CActor Actor {get;set;}
- public object cardsHighlightHolder=new object();
+ public Anchor cardsHighlightHolder=new Anchor();
  public bool isActiveAndEnabled {get;set;}
  [MethodImpl(MethodImplOptions.NoInlining)]
  public void OnAvatarHighlight(bool active){CardsHandManager.InstanceFast.StopPreview();}
@@ -100,6 +110,7 @@ class LanTeamCardsTests {
    "confirmation during hover displays only the two current selections");
   Tick();
   Check(manager.Shows==1&&cards.Previous.Count==1&&cards.Round.Count==0,"stable preview leaves piles untouched");
+  Check(avatar.cardsHighlightHolder.Parent==ActorStatPanel.InstanceFast.PlayerCardsAnchor,"preview uses the stats panel");
   ready.Remove(hero.Owner);
   Tick();
   Check(cards.Visible.Count==0,"cancel clears preview without moving pointer");
@@ -131,7 +142,7 @@ class LanTeamCardsTests {
   PhaseManager.IsInCardsSelectionPhase=false;
   Tick();
   Check(manager.previewHand==null&&cards.Visible.Count==0,"phase exit clears cards");
-  manager.Preview(hero,new object());
+  manager.Preview(hero,new Anchor());
   Check(cards.Visible.Count==1&&cards.Visible[0]==cards.All[2].AbilityCard,"native preview outside selection unchanged");
   manager.StopPreview();
   harmony.UnpatchAll(harmony.Id);

@@ -12,6 +12,7 @@ namespace FrosthavenLan {
   static MethodInfo getBase,actor,active,selection,local,owner,readyToggle,readyPlayers,
    manager,getHand,showing,selected,ability,rest,preview,stop,contains;
   static FieldInfo holder,previewHand;
+  static MethodInfo panel,playerAnchor,parent;
   static Type player;
   static object hover,subject,hand,first,second,screen;
   static int ticks;
@@ -36,6 +37,10 @@ namespace FrosthavenLan {
     holder=AccessTools.Field(extension,"cardsHighlightHolder");
     var rules=actor.ReturnType.Assembly;
     player=rules.GetType("ScenarioRuleLibrary.CPlayerActor",true);
+    var stats=game.GetType("ActorStatPanel",true);
+    panel=Getter(stats,"InstanceFast");
+    playerAnchor=Getter(stats,"PlayerCardsAnchor");
+    parent=Method(holder.FieldType,"SetParent",holder.FieldType);
     selection=Getter(rules.GetType("ScenarioRuleLibrary.PhaseManager",true),"IsInCardsSelectionPhase");
     var network=game.GetType("FFSNetwork",true);
     local=Method(network,"IsUnderMyControl",actor.ReturnType);
@@ -137,6 +142,10 @@ namespace FrosthavenLan {
    if(hand==target&&first==a&&second==b&&previewHand.GetValue(hands)==target)return;
    Close();
    if(previewHand.GetValue(hands)!=null)return;
+   // Match the native avatar preview layout before displaying the hand.
+   var stats=panel.Invoke(null,null);
+   var slot=stats==null?null:playerAnchor.Invoke(stats,null);
+   if(slot!=null)parent.Invoke(anchor,new[]{slot});
    screen=hands;hand=target;first=a;second=b;
    preview.Invoke(hands,new[]{subject,anchor});
    if(previewHand.GetValue(hands)!=hand)Close();
