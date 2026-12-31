@@ -74,6 +74,7 @@ namespace FrosthavenLan {
     LanRespecPerks.Install(harmony,Game,CanUseLanBackend,DiagnosticTrace.Write);
     LanItemTransfer.Install(harmony,Game,CanUseLanBackend,DiagnosticTrace.Write);
     LanMerchantStock.Install(harmony,Game,CanUseLanBackend,DiagnosticTrace.Write);
+    LanTeamCards.Install(harmony,Game,IsLanSession,DiagnosticTrace.Write);
     LanUi.Install(harmony);LanText.Install(harmony);
     // Install the pump last so a failed compatibility check cannot switch the
     // backend on the game thread while a partial patch set is being rolled back.
@@ -96,6 +97,7 @@ namespace FrosthavenLan {
   static void SetInput(object input,string name,string value){var prop=input.GetType().GetProperty(name);prop.SetValue(input,Enum.Parse(prop.PropertyType,value),null);}
   public static void Pump(){
    if(!patchesReady)return;
+   LanTeamCards.Pump();
    if(++frame%15!=0)return;
    try {
     if(pendingSwitch && Backend.GetValue(null)!=null && Prop("CurrentUserToken")!=null){

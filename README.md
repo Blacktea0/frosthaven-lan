@@ -40,6 +40,8 @@ During outpost downtime, left-click a resource icon in the top bar to add 10. Go
 
 After the last copy of an unlocked item is bought or crafted, other characters can still buy it at the merchant or craft it at the workshop, respectively. Each character can own only one copy. Prices, trading allowances, required materials and component items still apply. Brewing is unchanged. Selling surplus copies does not increase the original stock.
 
+During LAN card selection, hover over a teammate's portrait on the initiative track after they confirm to preview their two cards. Moving away or canceling confirmation closes the preview. Long rests and incomplete selections are hidden.
+
 ### Screenshots
 
 The multiplayer notification prompts the host to share their LAN IPv4 address with friends.
