@@ -61,10 +61,80 @@ namespace FrosthavenLan {
     FindWaitBranch(PatchProcessor.GetOriginalInstructions(contract.ProcessResult),contract);
     active=contract;
     harmony.Patch(contract.ProcessResult,transpiler:new HarmonyMethod(typeof(LanHostConfirmation),"RequireHostReady"));
+    InstallRecovery(harmony,contract);
    } catch(Exception error){
     active=null;
     diagnostic("Campaign host ready check unavailable; using the original ready check: "+error);
    }
+  }
+
+  // A delayed guest StartReadyCheck can arrive after the distribution was
+  // resolved. Only watch the same host view after a real completion result.
+  sealed class Recovery {
+   internal readonly MethodInfo Action,Check,Owned,Execute,PlayerID,Leader;
+   internal readonly object Finished;
+   internal object Host;
+   internal long CompletedAt;
+   internal long? OrphanSince;
+   internal Recovery(Contract contract){
+    var result=contract.ProcessResult.GetParameters()[0].ParameterType;
+    var view=contract.View.FieldType;
+    Action=RequireProperty(result,"Action").GetGetMethod(true);
+    Finished=Enum.Parse(Action.ReturnType,"AllPlayersReady");
+    Check=RequireProperty(result,"ReadyCheckID",typeof(string)).GetGetMethod(true);
+    Leader=RequireProperty(view,"IsPartyLeader",typeof(bool)).GetGetMethod(true);
+    PlayerID=RequireProperty(view,"PlayerID").GetGetMethod(true);
+    Owned=AccessTools.Method(view,"IsReadyCheckOwnedByVisibleState",new[]{typeof(string)});
+    Execute=AccessTools.Method(contract.ProcessResult.DeclaringType,"ExecuteCommand",new[]{typeof(string),typeof(object[])});
+    if(Owned==null||Owned.ReturnType!=typeof(bool)||Execute==null)throw new MissingMethodException("Distribution recovery");
+   }
+  }
+  static Recovery recovery;
+  static void InstallRecovery(Harmony harmony,Contract contract){
+   recovery=null;
+   try {
+    var binding=new Recovery(contract);
+    harmony.Patch(contract.ProcessResult,postfix:new HarmonyMethod(typeof(LanHostConfirmation),"AfterResult"));
+    harmony.Patch(AccessTools.Method(contract.View.FieldType,"LateUpdate",Type.EmptyTypes),
+     postfix:new HarmonyMethod(typeof(LanHostConfirmation),"CheckDistribution"));
+    recovery=binding;
+   } catch(Exception error){contract.Diagnostic("Distribution recovery unavailable: "+error);}
+  }
+  public static void AfterResult(object __instance,object __0){
+   var r=recovery;
+   if(active==null||r==null||__0==null)return;
+   try {
+    if(!Equals(r.Action.Invoke(__0,null),r.Finished))return;
+    r.Host=null;
+    if(!Equals(r.Check.Invoke(__0,null),LanCampaignConfirmation.DistributionCheck)||!active.IsLanHost())return;
+    r.Host=__instance;
+    r.CompletedAt=LanCampaignConfirmation.NowMs();
+    r.OrphanSince=null;
+   } catch(Exception error){recovery=null;active.Diagnostic("Distribution result tracking disabled: "+error);}
+  }
+  public static void CheckDistribution(object __instance){
+   var r=recovery;
+   if(active==null||r==null||r.Host==null)return;
+   try {
+    long now=LanCampaignConfirmation.NowMs();
+    if(now-r.CompletedAt>60000||active.View.GetValue(r.Host)!=__instance||
+       !active.IsLanHost()||!(bool)r.Leader.Invoke(__instance,null)){r.Host=null;return;}
+    var state=active.GameState.GetValue(__instance,null);
+    var id=state==null?null:(string)active.ActiveCheckID.GetValue(state);
+    if(String.IsNullOrEmpty(id)){r.OrphanSince=null;return;}
+    var leader=active.LocalPlayer.GetValue(__instance,null);
+    if(id!=LanCampaignConfirmation.DistributionCheck||leader==null||(bool)active.Ready.GetValue(leader)||
+       (bool)r.Owned.Invoke(__instance,new object[]{id})){
+     r.Host=null;return;
+    }
+    if(!r.OrphanSince.HasValue)r.OrphanSince=now;
+    if(now-r.OrphanSince.Value<3000)return;
+    var host=r.Host;
+    r.Host=null;
+    // Match the native CancelOrphanedReadyCheck command. Never finish an
+    // allocation or mark a participant ready on their behalf.
+    r.Execute.Invoke(host,new object[]{"CancelReadyCheck",new[]{r.PlayerID.Invoke(__instance,null)}});
+   } catch(Exception error){recovery=null;active.Diagnostic("Distribution recovery disabled: "+error);}
   }
 
   static int FindWaitBranch(IList<CodeInstruction> code,Contract contract){

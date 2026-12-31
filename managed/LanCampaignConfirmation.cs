@@ -9,7 +9,7 @@ using HarmonyLib;
 namespace FrosthavenLan {
  public static class LanCampaignConfirmation {
   const string EventCheck="SYNC=EVENT_COMPLETE";
-  const string DistributionCheck="SYNC=DISTRIBUTION_COMPLETE";
+  internal const string DistributionCheck="SYNC=DISTRIBUTION_COMPLETE";
   const string EventDistributionCheck="SYNC=EVENT_DISTRIBUTION_COMPLETE";
   internal const long QueueFallbackStepMs=350;
   internal static Func<long> NowMs=()=>unchecked((long)(Stopwatch.GetTimestamp()*(1000.0/Stopwatch.Frequency)));
@@ -67,6 +67,8 @@ namespace FrosthavenLan {
    internal readonly FieldInfo ActiveID, Players, PartyLeaderID, PlayerEntryID, Ready, Participant, EventDone, Options, Buttons, Proceed, OptionID, Done, Cancel;
    internal readonly FieldInfo DistributionDone, DistributionCancel, CellEnabled, CellEmpty, CellDone, CellChange;
    internal readonly Type Cell;
+   internal readonly MethodInfo Client;
+   internal readonly FieldInfo Pending,Queued;
 
    internal Binding(Assembly game,Func<bool> isLanGuest,Action<string> diagnostic){
     IsLanGuest=isLanGuest;
@@ -82,6 +84,9 @@ namespace FrosthavenLan {
     Tick=Method(view,"LateUpdate");
     View=Method(state,"get_View");
     Choreographer=Method(state,"get_Choreographer");
+    Client=Method(Choreographer.ReturnType,"get_GameClient");
+    Pending=Field(Client.ReturnType,"_pendingCommands");
+    Queued=Field(Client.ReturnType,"_queuedCommands");
     Modal=Method(view,"get_CurrentModalState");
     Base=Method(view,"get_CurrentState");
     Solo=Method(view,"get_IsSoloGame");
@@ -149,6 +154,14 @@ namespace FrosthavenLan {
 
    internal bool CanClick(object button){
     return button!=null&&(bool)IsActive.Invoke(button,null)&&(bool)IsInteractable.Invoke(button,null);
+   }
+
+   // Pending commands are replayed against incoming host state. Do not put
+   // a new sync point or an undo behind an unacknowledged confirmation.
+   internal bool Busy(object state){
+    var client=Client.Invoke(Choreographer.Invoke(state,null),null);
+    return client==null||((ICollection)Pending.GetValue(client)).Count!=0||
+     ((ICollection)Queued.GetValue(client)).Count!=0;
    }
 
    internal void Press(object button){
@@ -237,6 +250,10 @@ namespace FrosthavenLan {
     var activeCheck=binding.ActiveCheck(__instance);
     bool ready=(bool)binding.Ready.GetValue(player);
     if(!String.IsNullOrEmpty(activeCheck)&&activeCheck!=prompt.Check)return;
+    if(binding.Busy(state)){
+     selection.QueueStartMs=null;
+     return;
+    }
 
     // A distribution edit can cancel the native check and the host can restart
     // it before this client renders. The local flag distinguishes that reset
@@ -312,6 +329,7 @@ namespace FrosthavenLan {
     var prompt=binding.Prompts[__instance.GetType()];
     if(selection.Automatic){
      if(!ReferenceEquals(binding.VisibleState(view),__instance))return false;
+     if(binding.Busy(__instance))return false;
      var activeCheck=binding.ActiveCheck(view);
      if(!String.IsNullOrEmpty(activeCheck)&&activeCheck!=prompt.Check)return false;
      if(!(bool)binding.Ready.GetValue(player)){
