@@ -96,7 +96,22 @@ namespace FHRL {
   public OutpostResources Resources;
   public OutpostPhase Phase { get; set; }
  }
+ public class CardDef { public int ClassID; public string Name="Strike",NameLocKey=""; }
+ public class CardKey { public uint ID; }
+ public class CardState {
+  public CardDef CardDef {get;set;}
+  public CardKey CardID {get;set;}
+  public readonly List<int> EnhancedSlots=new List<int>{1,2};
+  public CardState(uint id,int cls){CardID=new CardKey{ID=id};CardDef=new CardDef{ClassID=cls};}
+ }
+ public class Enhancer {
+  public bool Enabled {get;set;}
+  public List<CardState> Shared;
+  public List<CardState> GetCardModifications(CharacterState hero){return Shared??hero.CardModifications;}
+ }
  public sealed class CharacterState {
+  public int ClassID {get;set;}
+  public List<CardState> CardModifications=new List<CardState>();
   public uint Gold;
   public OutpostResources Resources;
   CharacterID _id;
@@ -153,6 +168,7 @@ namespace FHRL {
   }
  }
  public sealed class CampaignController {
+  public Enhancer EnhancementController {get;set;}
   public OutpostController OutpostController { get { return new OutpostController{State=State.Outpost}; } }
   public sealed class Result {
    public readonly List<CampaignEvent> Events=new List<CampaignEvent>();
@@ -319,6 +335,7 @@ namespace FHGUI {
   public FHMapChoreographer Choreographer { get; set; }
  }
  public sealed class FHMapView {
+  public FHMapViewState CurrentState {get;set;}
   public CampaignController GameController { get; set; }
   public MultiplayerGameController MultiplayerGameController { get; set; }
   public CharacterState SelectedCharacter { get; set; }
@@ -419,6 +436,7 @@ namespace FHGUI.Elements {
 }
 
 namespace FHGUI.States {
+ public class EnhancerViewState:FHMapViewState {}
  public sealed class GenericListModalViewState:FHMapViewState {
   public sealed class ListItem {
    public object Item;
@@ -669,6 +687,42 @@ class LanItemTransferTests {
   LanItemTransfer.Install(harmony,typeof(LanItemTransferTests).Assembly,()=>enabled,diagnostics.Add);
   Require(diagnostics.Count==0,"install succeeds cleanly without diagnostics");
 
+  {
+   var fx=new Fixture();
+   var control=fx.Campaign.EnhancementController=new Enhancer{Enabled=true};
+   var hero=fx.BannerSpear;
+   hero.ClassID=4;
+   var a=new CardState(5,4);
+   var b=new CardState(6,4);
+   var other=new CardState(7,3);
+   hero.CardModifications.AddRange(new[]{a,b});
+   Action show=()=>LanItemTransfer.ShowCardReset(fx.View,fx.Choreographer);
+   show();
+   Require(fx.View.CurrentModalState==null,"reset only in enhancer");
+   fx.View.CurrentState=new EnhancerViewState();
+   show();
+   var modal=(GenericListModalViewState)fx.View.CurrentModalState;
+   Require(modal.Items.Count==2&&modal.Text.Contains("当前角色"),"personal enhancement list");
+   modal.OnResult(null);
+   Require(a.EnhancedSlots.Count==2,"cancel preserves slots");
+   modal.OnResult(modal.Items[0]);
+   Require(a.EnhancedSlots.Count==0&&b.EnhancedSlots.Count==2&&hero.Gold==0,"only selected card reset");
+   control.Shared=new List<CardState>{b,other};
+   fx.View.CurrentModalState=null;
+   show();
+   modal=(GenericListModalViewState)fx.View.CurrentModalState;
+   Require(modal.Items.Count==1&&modal.Text.Contains("职业"),"shared enhancement class filter");
+   Action<int> reset=id=>fx.MpController.ExecuteCommand(new MultiplayerCommand{
+    Name=LanItemTransfer.ResetCardCommand,PlayerID=fx.HostId,Parameters=new object[]{hero.ID,id,2}
+   });
+   ExpectThrows<FHMultiplayerException>(()=>reset(7),"other class rejected");
+   control.Enabled=false;
+   ExpectThrows<FHMultiplayerException>(()=>reset(6),"locked enhancer rejected");
+   control.Enabled=true;
+   reset(6);
+   Require(b.EnhancedSlots.Count==0&&other.EnhancedSlots.Count==2,"shared reset scoped to card");
+   ExpectThrows<FHMultiplayerException>(()=>reset(6),"duplicate reset rejected");
+  }
   {
    var fx=new Fixture();
    string[] fields={"Lumber","Metal","Hide","Arrowvine","Axenut","Corpsecap","Flamefruit","Rockroot","Snowthistle"};

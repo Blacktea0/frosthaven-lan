@@ -104,7 +104,9 @@ namespace FrosthavenLan {
      int resource=code;
      BindIcon(icon,button=>{
       var current=instance.GetValue(null,null);
-      if(current!=null)SubmitResource(view.GetValue(current),current,resource,button);
+      if(current==null)return;
+      if(resource==0&&button==1)ShowCardReset(view.GetValue(current),current);
+      else SubmitResource(view.GetValue(current),current,resource,button);
      },c.Diagnostic);
     }
    } catch(Exception error){ c.Diagnostic("Resource header binding failed: "+error); }

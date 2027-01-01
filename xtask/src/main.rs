@@ -119,6 +119,7 @@ fn build(root: &Path) -> Result<()> {
                 "managed/LanRespecPerks.cs",
                 "managed/LanItemTransfer.cs",
                 "managed/LanResourceClicks.cs",
+                "managed/LanCardReset.cs",
                 "managed/LanMerchantStock.cs",
                 "managed/LanTeamCards.cs",
                 "managed/LanText.cs",
@@ -209,6 +210,7 @@ fn test_managed(root: &Path) -> Result<()> {
         }
         if test == "LanItemTransferTests" {
             compiler.arg(root.join(r"managed\LanResourceClicks.cs"));
+            compiler.arg(root.join(r"managed\LanCardReset.cs"));
         }
         if test == "LanChannelsTests"
             || test == "LanAvatarQualityTests"

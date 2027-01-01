@@ -582,6 +582,10 @@ namespace FrosthavenLan {
     contract.Diagnostic("Character item transfer disabled: "+error);
     return true;
    }
+   if(cmdName==ResetCardCommand){
+    __result=ExecuteCardReset(contract,__instance,__0);
+    return false;
+   }
    if(cmdName==ResourceCommand){
     __result=ExecuteResource(contract,__instance,__0);
     return false;
