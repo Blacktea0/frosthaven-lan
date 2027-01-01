@@ -12,7 +12,9 @@ namespace FHGUI {
  }
 }
 
+public struct Recipe { public Item Item; }
 public class Item {
+ public int ID;
  public uint Quantity=1;
  public bool IsUnlimitedQuantity { get {return Quantity==0;} }
  public bool CanBePurchased { get; set; }
@@ -23,6 +25,7 @@ public class Item {
 }
 
 public class Hero {
+ public int Resources;
  public int Gold=30;
  public List<Item> Owned=new List<Item>();
 }
@@ -30,6 +33,7 @@ public class Hero {
 public class Campaign {
  public Trading TradingController { get; set; }
  public Crafting CraftingController { get; set; }
+ public List<int> CraftableItemIDs=new List<int>();
  public List<Item> Recipes=new List<Item>();
  public IEnumerable<Item> CraftableItems { get {return Recipes;} }
  public Characters CharacterController { get; set; }
@@ -62,6 +66,23 @@ public class Characters {
 }
 
 public class Crafting {
+ public Item Potion;
+ public bool Known;
+ public bool IsPotionDiscovered(Item item){return Known&&item==Potion;}
+ [MethodImpl(MethodImplOptions.NoInlining)]
+ public int GetRecipieRemainingItems(Recipe recipe){return State.CraftableItemIDs.Count(id=>id==recipe.Item.ID);}
+ [MethodImpl(MethodImplOptions.NoInlining|MethodImplOptions.NoOptimization)]
+ public bool CanBrew(Hero hero,int herbs,bool unlocked){
+  var item=Potion;
+  return unlocked&&herbs>=2&&!hero.Owned.Contains(item)&&IsPotionDiscovered(item)&&State.CraftableItemIDs.Contains(item.ID);
+ }
+ public bool Brew(Hero hero,ref int herbs){
+  if(!CanBrew(hero,herbs,true))return false;
+  State.CharacterController.Action_GainItem(hero,Potion,"alchemy");
+  herbs-=2;
+  State.CraftableItemIDs.Remove(Potion.ID);
+  return hero.Owned.Contains(Potion);
+ }
  public Campaign State { get; set; }
  public IEnumerable<Item> CraftableItems {
   [MethodImpl(MethodImplOptions.NoInlining)]
@@ -145,7 +166,7 @@ class LanMerchantStockTests {
   grants.Action_RemoveItem(second,limited,"sell");
   Check(state.Stock.Single()==limited,"normal returns resume below quantity two");
   limited.CanBeBrewed=true;
-  Check(!LanMerchantStock.SkipReturn(false,grants,limited),"potions keep native return check");
+  Check(LanMerchantStock.SkipReturn(false,grants,limited),"surplus potions do not overflow");
   Check(LanMerchantStock.SkipReturn(true,grants,boots),"native unlimited path preserved");
   var fourth=new Hero();
   state.Heroes.Add(fourth);
@@ -170,6 +191,20 @@ class LanMerchantStockTests {
   Check(state.Heroes.All(h=>shop.Buy(h,ring)&&h.Gold==15),"four paid purchases from stock of two");
   grants.Action_RemoveItem(first,ring,"sell");
   Check(shop.Buy(first,ring)&&first.Gold==0&&shop.Remaining==0,"paid repurchase after surplus sale");
+  var potion=workshop.Potion=new Item{ID=11,Quantity=2,CanBeBrewed=true,CanBePurchased=false};
+  var recipe=new Recipe{Item=potion};
+  int herbs=10;
+  Check(!workshop.Brew(first,ref herbs)&&workshop.GetRecipieRemainingItems(recipe)==0,"undiscovered potion stays locked");
+  workshop.Known=true;
+  state.CraftableItemIDs.AddRange(new[]{11,11});
+  Check(workshop.Brew(first,ref herbs)&&workshop.Brew(second,ref herbs)&&state.CraftableItemIDs.Count==0,"two real potions");
+  enabled=false;
+  Check(!workshop.Brew(third,ref herbs)&&workshop.GetRecipieRemainingItems(recipe)==0,"native stock when disabled");
+  enabled=true;
+  Check(workshop.GetRecipieRemainingItems(recipe)==1&&!workshop.CanBrew(third,1,true)&&!workshop.CanBrew(third,2,false),"restock preserves ingredients and unlocks");
+  Check(workshop.Brew(third,ref herbs)&&workshop.Brew(fourth,ref herbs)&&!workshop.Brew(first,ref herbs)&&herbs==2,"one potion per hero and four payments");
+  grants.Action_RemoveItem(third,potion,"sell");
+  Check(workshop.Brew(third,ref herbs)&&herbs==0&&!state.Stock.Contains(potion),"sell surplus and brew again");
   harmony.UnpatchAll(harmony.Id);
  }
 }

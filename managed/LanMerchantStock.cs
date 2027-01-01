@@ -52,9 +52,59 @@ namespace FrosthavenLan {
     harmony.Patch(valid,transpiler:new HarmonyMethod(typeof(LanMerchantStock),"MerchantCatalog"));
     harmony.Patch(recipes,transpiler:new HarmonyMethod(typeof(LanMerchantStock),"MerchantCatalog"));
     enabled=isEnabled;
+    try { InstallBrewing(harmony,crafting,character,item); }
+    catch(Exception error){diagnostic("Potion stock unavailable: "+error);}
    } catch(Exception error){
     diagnostic("Unlimited merchant stock unavailable; keeping original quantities: "+error);
    }
+  }
+
+  static bool brewing;
+  static MethodInfo discovered;
+  static FieldInfo recipeItem,stockIds,itemId;
+
+  static void InstallBrewing(Harmony harmony,Type crafting,Type character,Type item){
+   brewing=false;
+   var remaining=AccessTools.DeclaredMethod(crafting,"GetRecipieRemainingItems");
+   recipeItem=AccessTools.Field(remaining.GetParameters()[0].ParameterType,"Item");
+   discovered=AccessTools.Method(crafting,"IsPotionDiscovered",new[]{item});
+   stockIds=AccessTools.Field(purchasable.DeclaringType,"CraftableItemIDs");
+   itemId=AccessTools.Field(item,"ID");
+   var resources=AccessTools.Field(character,"Resources").FieldType;
+   var check=AccessTools.DeclaredMethod(crafting,"CanBrew",new[]{character,resources,typeof(bool)});
+   if(remaining.ReturnType!=typeof(int)||recipeItem.FieldType!=item||discovered.ReturnType!=typeof(bool)||
+      stockIds.FieldType!=typeof(List<>).MakeGenericType(itemId.FieldType)||check.ReturnType!=typeof(bool))
+    throw new NotSupportedException("Unexpected brewing contract");
+   harmony.Patch(check,transpiler:new HarmonyMethod(typeof(LanMerchantStock),"BrewStock"));
+   harmony.Patch(remaining,postfix:new HarmonyMethod(typeof(LanMerchantStock),"RemainingPotions"));
+   brewing=true;
+  }
+
+  static bool Potion(object item){
+   return brewing&&item!=null&&(uint)quantity.GetValue(item)>0&&(bool)brew.Invoke(item,null);
+  }
+  public static void RemainingPotions(object __instance,object __0,ref int __result){
+   if(__result!=0||enabled==null||!enabled()||!brewing)return;
+   var item=recipeItem.GetValue(__0);
+   if(Potion(item)&&(bool)discovered.Invoke(__instance,new[]{item}))__result=1;
+  }
+  public static bool HasPotionStock(bool original,object item){
+   return original||(enabled!=null&&enabled()&&Potion(item));
+  }
+  // Replace only the stock predicate after discovery, ingredient and ownership checks.
+  public static IEnumerable<CodeInstruction> BrewStock(IEnumerable<CodeInstruction> instructions){
+   var ops=new List<CodeInstruction>(instructions);
+   var contains=stockIds.FieldType.GetMethod("Contains");
+   int matches=0;
+   for(int i=0;i<ops.Count;i++){
+    yield return ops[i];
+    if(i<3||!ops[i].Calls(contains)||!ops[i-1].LoadsField(itemId)||
+       !ops[i-2].IsLdloc()||!ops[i-3].LoadsField(stockIds))continue;
+    matches++;
+    yield return new CodeInstruction(ops[i-2].opcode,ops[i-2].operand);
+    yield return new CodeInstruction(OpCodes.Call,AccessTools.Method(typeof(LanMerchantStock),"HasPotionStock"));
+   }
+   if(matches!=1)throw new NotSupportedException("Expected one potion stock check");
   }
 
   static bool ShopItem(object item,bool? crafting){
@@ -66,7 +116,7 @@ namespace FrosthavenLan {
   // Removal has already detached the item. If the pool is still full, use
   // the native no-return path so quests and equipment checks still run.
   public static bool SkipReturn(bool original,object characters,object item){
-   if(original||enabled==null||!enabled()||!ShopItem(item,null))return original;
+   if(original||enabled==null||!enabled()||(!ShopItem(item,null)&&!Potion(item)))return original;
    var campaign=campaignController.Invoke(characters,null);
    return (int)countInstances.Invoke(campaign,new[]{item})>=(uint)quantity.GetValue(item);
   }
@@ -88,6 +138,7 @@ namespace FrosthavenLan {
   // Only change the comparison for a shop grant. The original CanHaveItem,
   // payment, stock removal, quest and event paths still run.
   public static uint PurchaseLimit(uint limit,string source,object item){
+   if(source=="alchemy"&&enabled!=null&&enabled()&&Potion(item))return uint.MaxValue;
    return (source=="merchant"||source=="craftsman")&&enabled!=null&&enabled()&&
     ShopItem(item,source=="craftsman")?uint.MaxValue:limit;
   }
