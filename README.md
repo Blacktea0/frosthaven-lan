@@ -36,13 +36,13 @@ The game uses **UDP 30000** for multiplayer. Make sure your firewall allows traf
 
 In LAN campaigns, clients automatically click the sole available confirmation on an encounter or distribution screen once. After an allocation changes, the client restores its automatic confirmation when the allocation is valid again. Clicking again to withdraw disables automatic confirmation for that allocation. When an encounter offers multiple options or a client can edit the distribution, the client chooses and confirms manually. The host still confirms through the game's usual multiplayer flow.
 
-During outpost downtime, left-click a resource icon in the top bar to add 10. Gold belongs to the selected character. Lumber, metal and hide also go to that character. The six herbs go to the outpost. In multiplayer, use the same launcher version on every machine. You cannot change another player's assigned character.
+During outpost downtime, left-click a resource icon in the top bar to add 100 gold or 10 of any other resource. Gold belongs to the selected character. Lumber, metal and hide also go to that character. The six herbs go to the outpost. In multiplayer, use the same launcher version on every machine. You cannot change another player's assigned character.
 
 At the Enhancer during downtime, click an already-enhanced slot on a card for a character you control to open a confirmation dialog and optionally reset that enhancement. Gold is not refunded. Permanent enhancements affect all characters of that class, while temporary enhancements affect only the selected character.
 
 During outpost downtime, sold-out items owned by other characters remain visible (`0/N`) in the Shop and Craftsman views. In the Shop, Craftsman, and Alchemist views, right-click any item held by a roster character to borrow it for the selected character (unequipping it first if needed) and show a toast notification on success. When an out-of-stock item is held only by active party members, the tooltip and right-click toast indicate who holds it.
 
-During LAN card selection, hover over a teammate's portrait on the initiative track after they confirm to preview their two cards. Moving away or canceling confirmation closes the preview. Long rests and incomplete selections are hidden.
+During LAN card selection, hover over a teammate's portrait on the initiative track to preview their currently selected cards in selection order (leading initiative card first), even before they confirm. Moving away or deselecting all cards closes the preview. Long rests are hidden.
 
 ### Screenshots
 

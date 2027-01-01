@@ -992,7 +992,7 @@ class LanItemTransferTests {
    click(0,1); click(0,2);
    Require(fx.Choreographer.SubmittedCommands.Count==0,"ignore non-left clicks");
    click(0,0); click(0,0);
-   Require(fx.BannerSpear.Gold==20&&fx.Blinkblade.Gold==0,"only selected character gets gold");
+   Require(fx.BannerSpear.Gold==200&&fx.Blinkblade.Gold==0,"only selected character gets gold");
    for(int i=0;i<fields.Length;i++){
     var field=typeof(OutpostResources).GetField(fields[i]);
     for(int n=1;n<=2;n++){
@@ -1014,7 +1014,7 @@ class LanItemTransferTests {
    foreach(int invalid in new[]{-1,10,20})ExpectThrows<FHMultiplayerException>(()=>send(invalid),"unknown resource");
    fx.View.PlayerID=fx.Choreographer.CurrentPlayerId=fx.GuestId;
    click(0,0);
-   Require(fx.Blinkblade.Gold==10,"guest controls assigned character");
+   Require(fx.Blinkblade.Gold==100,"guest controls assigned character");
    fx.CampaignState.Outpost.Phase=OutpostPhase.Event;
    click(4,0);
    ExpectThrows<FHMultiplayerException>(()=>send(4),"reject stale downtime command");

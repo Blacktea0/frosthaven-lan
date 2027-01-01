@@ -9,10 +9,10 @@ namespace FrosthavenLan {
  public static class LanTeamCards {
   static Func<bool> lan;
   static Action<string> log;
-  static MethodInfo getBase,actor,active,selection,local,owner,readyToggle,readyPlayers,
-   manager,getHand,showing,selected,ability,rest,preview,stop,contains;
+  static MethodInfo getBase,actor,active,selection,local,
+   manager,getHand,showing,selected,ability,rest,cardTransform,preview,stop,contains;
   static FieldInfo holder,previewHand;
-  static MethodInfo panel,playerAnchor,parent;
+  static MethodInfo panel,playerAnchor,parent,setLastSibling;
   static Type player;
   static object hover,subject,hand,first,second,screen;
   static int ticks;
@@ -41,13 +41,10 @@ namespace FrosthavenLan {
     panel=Getter(stats,"InstanceFast");
     playerAnchor=Getter(stats,"PlayerCardsAnchor");
     parent=Method(holder.FieldType,"SetParent",holder.FieldType);
+    setLastSibling=Method(holder.FieldType,"SetAsLastSibling");
     selection=Getter(rules.GetType("ScenarioRuleLibrary.PhaseManager",true),"IsInCardsSelectionPhase");
     var network=game.GetType("FFSNetwork",true);
     local=Method(network,"IsUnderMyControl",actor.ReturnType);
-    owner=Method(network,"GetControllingPlayer",actor.ReturnType);
-    var ready=game.GetType("UIReadyToggle",true);
-    readyToggle=Getter(ready,"InstanceFast");
-    readyPlayers=Getter(ready,"PlayersReady");
     var hands=game.GetType("CardsHandManager",true);
     manager=Getter(hands,"InstanceFast");
     getHand=Method(hands,"GetHand",player,typeof(bool));
@@ -60,6 +57,7 @@ namespace FrosthavenLan {
     var card=game.GetType("AbilityCardUI",true);
     ability=Getter(card,"AbilityCard");
     rest=Getter(card,"IsLongRest");
+    cardTransform=Getter(card,"transform");
     contains=Method(typeof(List<>).MakeGenericType(ability.ReturnType),"Contains",ability.ReturnType);
     if(previewHand.FieldType!=ui)throw new NotSupportedException("Unexpected card preview hand");
     var filter=new HarmonyMethod(typeof(LanTeamCards),"Filter");
@@ -87,7 +85,7 @@ namespace FrosthavenLan {
    if(hits!=2)throw new NotSupportedException("Unexpected card preview membership checks");
   }
   public static bool Include(IList pile,object card,object ui){
-   return hand!=null&&ui==hand ? card==first||card==second : pile.Contains(card);
+   return hand!=null&&ui==hand ? card!=null&&(card==first||card==second) : pile.Contains(card);
   }
   static void Close(){
    try {
@@ -125,20 +123,17 @@ namespace FrosthavenLan {
       actor.Invoke(getBase.Invoke(hover,null),null)!=subject||(bool)local.Invoke(null,new[]{subject})){
     Reset();return;
    }
-   var toggle=readyToggle.Invoke(null,null);
-   var controller=owner.Invoke(null,new[]{subject});
-   var ready=toggle==null?null:readyPlayers.Invoke(toggle,null) as IList;
-   if(controller==null||ready==null||!ready.Contains(controller)){Close();return;}
    var hands=manager.Invoke(null,null);
    var anchor=holder.GetValue(hover);
    if(hands==null||anchor==null||(bool)showing.Invoke(hands,new[]{subject})){Close();return;}
    var target=getHand.Invoke(hands,new object[]{subject,false});
    var pair=target==null?null:selected.Invoke(target,null) as IList;
-   if(pair==null||pair.Count!=2||pair[0]==null||pair[1]==null||
-      (bool)rest.Invoke(pair[0],null)||(bool)rest.Invoke(pair[1],null)){Close();return;}
+   if(pair==null||pair.Count==0||pair.Count>2){Close();return;}
+   for(int i=0;i<pair.Count;i++)
+    if(pair[i]==null||(bool)rest.Invoke(pair[i],null)){Close();return;}
    var a=ability.Invoke(pair[0],null);
-   var b=ability.Invoke(pair[1],null);
-   if(a==null||b==null||a==b){Close();return;}
+   var b=pair.Count==2?ability.Invoke(pair[1],null):null;
+   if(a==null||(pair.Count==2&&(b==null||a==b))){Close();return;}
    if(hand==target&&first==a&&second==b&&previewHand.GetValue(hands)==target)return;
    Close();
    if(previewHand.GetValue(hands)!=null)return;
@@ -148,7 +143,12 @@ namespace FrosthavenLan {
    if(slot!=null)parent.Invoke(anchor,new[]{slot});
    screen=hands;hand=target;first=a;second=b;
    preview.Invoke(hands,new[]{subject,anchor});
-   if(previewHand.GetValue(hands)!=hand)Close();
+   if(previewHand.GetValue(hands)!=hand){Close();return;}
+   // Order previewed cards to match the player's selection order (1st card, then 2nd card).
+   for(int i=0;i<pair.Count;i++){
+    var t=cardTransform.Invoke(pair[i],null);
+    if(t!=null)setLastSibling.Invoke(t,null);
+   }
   }
  }
 }

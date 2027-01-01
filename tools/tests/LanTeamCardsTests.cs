@@ -6,7 +6,7 @@ using HarmonyLib;
 using ScenarioRuleLibrary;
 
 namespace ScenarioRuleLibrary {
- public class CActor { public object Owner; public bool Local; }
+ public class CActor { public bool Local; }
  public class CPlayerActor:CActor {
   public CardsHandUI Hand=new CardsHandUI();
  }
@@ -14,25 +14,32 @@ namespace ScenarioRuleLibrary {
 }
 public static class FFSNetwork {
  public static bool IsUnderMyControl(CActor a){return a.Local;}
- public static object GetControllingPlayer(CActor a){return a.Owner;}
 }
 public class Singleton<T> where T:new(){
  public static T InstanceFast {get;set;}
  static Singleton(){InstanceFast=new T();}
 }
-public class UIReadyToggle:Singleton<UIReadyToggle> {
- public List<object> PlayersReady {get;set;}
- public UIReadyToggle(){PlayersReady=new List<object>();}
-}
 public class AbilityCardUI {
  public bool IsLongRest {get;set;}
  public Card AbilityCard {get;set;}
- public AbilityCardUI(){AbilityCard=new Card();}
+ public Anchor transform {get;private set;}
+ public AbilityCardUI(){AbilityCard=new Card();transform=new Anchor{Owner=this};}
 }
 public class Card {}
 public class Anchor {
  public Anchor Parent;
- public void SetParent(Anchor value){Parent=value;}
+ public AbilityCardUI Owner;
+ public List<Anchor> Children=new List<Anchor>();
+ public void SetParent(Anchor value){
+  if(Parent!=null)Parent.Children.Remove(this);
+  Parent=value;
+  if(value!=null&&!value.Children.Contains(this))value.Children.Add(this);
+ }
+ public void SetAsLastSibling(){
+  if(Parent==null)return;
+  Parent.Children.Remove(this);
+  Parent.Children.Add(this);
+ }
 }
 public class ActorStatPanel:Singleton<ActorStatPanel>{
  readonly Anchor slot=new Anchor();
@@ -50,12 +57,18 @@ public class CardsHandUI {
  [MethodImpl(MethodImplOptions.NoInlining)]
  public void PreviewActionCards(Anchor holder){
   foreach(var ui in All)
-   if(Round.Contains(ui.AbilityCard)||Previous.Contains(ui.AbilityCard))Visible.Add(ui.AbilityCard);
+   if(Round.Contains(ui.AbilityCard)||Previous.Contains(ui.AbilityCard)){
+    Visible.Add(ui.AbilityCard);
+    ui.transform.SetParent(holder);
+   }
  }
  [MethodImpl(MethodImplOptions.NoInlining)]
  public void HidePreviewActionCards(){
   foreach(var ui in All)
-   if(Round.Contains(ui.AbilityCard)||Previous.Contains(ui.AbilityCard))Visible.Remove(ui.AbilityCard);
+   if(Round.Contains(ui.AbilityCard)||Previous.Contains(ui.AbilityCard)){
+    Visible.Remove(ui.AbilityCard);
+    ui.transform.SetParent(null);
+   }
  }
 }
 public class CardsHandManager:Singleton<CardsHandManager> {
@@ -93,36 +106,55 @@ class LanTeamCardsTests {
   var harmony=new Harmony("test.frosthaven.lan.teamcards");
   LanTeamCards.Install(harmony,typeof(CActor).Assembly,()=>lan,message=>{throw new Exception(message);});
   var manager=CardsHandManager.InstanceFast;
-  var ready=UIReadyToggle.InstanceFast.PlayersReady;
-  var hero=new CPlayerActor{Owner=new object()};
-  var other=new CPlayerActor{Owner=new object()};
+  var hero=new CPlayerActor();
+  var other=new CPlayerActor();
   var avatar=new InitiativeTrackPlayerBehaviourExtension{Actor=hero,isActiveAndEnabled=true};
   var next=new InitiativeTrackPlayerBehaviourExtension{Actor=other,isActiveAndEnabled=true};
   PhaseManager.IsInCardsSelectionPhase=true;
-  ready.Add(other.Owner);
+  var cards=hero.Hand;
+  cards.SelectedCards.Clear();
   avatar.OnAvatarHighlight(true);
   Tick();
-  Check(manager.Shows==0,"unconfirmed teammate hidden even when another player is ready");
-  ready.Add(hero.Owner);
+  Check(manager.Shows==0,"teammate with no selected cards hidden");
+  cards.SelectedCards.Add(cards.All[0]);
   Tick();
-  var cards=hero.Hand;
+  Check(cards.Visible.Count==1&&cards.Visible[0]==cards.All[0].AbilityCard,
+   "single unconfirmed card displays during hover");
+  cards.SelectedCards.Add(cards.All[1]);
+  Tick();
   Check(cards.Visible.Count==2&&cards.Visible[0]==cards.All[0].AbilityCard&&cards.Visible[1]==cards.All[1].AbilityCard,
-   "confirmation during hover displays only the two current selections");
+   "two unconfirmed cards display during hover");
+  int showsAfterPair=manager.Shows;
   Tick();
-  Check(manager.Shows==1&&cards.Previous.Count==1&&cards.Round.Count==0,"stable preview leaves piles untouched");
+  Check(manager.Shows==showsAfterPair&&cards.Previous.Count==1&&cards.Round.Count==0,"stable preview leaves piles untouched");
   Check(avatar.cardsHighlightHolder.Parent==ActorStatPanel.InstanceFast.PlayerCardsAnchor,"preview uses the stats panel");
-  ready.Remove(hero.Owner);
-  Tick();
-  Check(cards.Visible.Count==0,"cancel clears preview without moving pointer");
   cards.SelectedCards.RemoveAt(0);
-  ready.Add(hero.Owner);
   Tick();
-  Check(cards.Visible.Count==0,"wait for both replicated cards");
+  Check(cards.Visible.Count==1&&cards.Visible[0]==cards.All[1].AbilityCard,"deselecting one card updates preview to remaining card");
   cards.SelectedCards.Add(cards.All[2]);
   Tick();
   Check(cards.Visible.Count==2&&!cards.Visible.Contains(cards.All[0].AbilityCard),"new pair replaces old selection");
+  Check(avatar.cardsHighlightHolder.Children.Count==2&&
+   avatar.cardsHighlightHolder.Children[0]==cards.All[1].transform&&
+   avatar.cardsHighlightHolder.Children[1]==cards.All[2].transform,
+   "previewed cards follow selection order");
+  cards.SelectedCards.Clear();
+  cards.SelectedCards.Add(cards.All[2]);
+  cards.SelectedCards.Add(cards.All[0]);
+  Tick();
+  Check(avatar.cardsHighlightHolder.Children.Count==2&&
+   avatar.cardsHighlightHolder.Children[0]==cards.All[2].transform&&
+   avatar.cardsHighlightHolder.Children[1]==cards.All[0].transform,
+   "reverse selection order places leading card first");
+  cards.SelectedCards.Clear();
+  Tick();
+  Check(cards.Visible.Count==0,"clearing selection closes preview without moving pointer");
+  cards.SelectedCards.Add(cards.All[1]);
+  cards.SelectedCards.Add(cards.All[2]);
+  Tick();
+  Check(cards.Visible.Count==2,"reselecting cards restores preview");
   next.OnAvatarHighlight(true);
-  Check(cards.Visible.Count==0&&other.Hand.Visible.Count==2,"switch teammates");
+  Check(cards.Visible.Count==0&&other.Hand.Visible.Count==2,"switch teammates without confirmation");
   next.OnAvatarHighlight(false);
   Check(other.Hand.Visible.Count==0,"pointer exit");
   hero.Local=true;
@@ -138,7 +170,7 @@ class LanTeamCardsTests {
   Check(manager.previewHand==null,"long rest excluded");
   cards.All[1].IsLongRest=false;
   Tick();
-  Check(manager.previewHand==cards,"ready pair visible again");
+  Check(manager.previewHand==cards,"selected pair visible again");
   PhaseManager.IsInCardsSelectionPhase=false;
   Tick();
   Check(manager.previewHand==null&&cards.Visible.Count==0,"phase exit clears cards");

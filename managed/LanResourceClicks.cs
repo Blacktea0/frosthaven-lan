@@ -12,6 +12,7 @@ namespace FrosthavenLan {
    "Gold","Lumber","Metal","Hide","Arrowvine","Axenut","Corpsecap","Flamefruit","Rockroot","Snowthistle"
   };
   const int FirstHerb=4;
+  const int GoldIncrement=100;
   const int Increment=10;
   static readonly ConditionalWeakTable<object,object> BoundIcons=new ConditionalWeakTable<object,object>();
 
@@ -46,10 +47,10 @@ namespace FrosthavenLan {
    MethodInfo action;
    object[] args;
    if(code==0){
-    if((uint)RequireField(owner.GetType(),"Gold",typeof(uint)).GetValue(owner)>int.MaxValue-Increment)
+    if((uint)RequireField(owner.GetType(),"Gold",typeof(uint)).GetValue(owner)>int.MaxValue-GoldIncrement)
      throw c.CreateMultiplayerException("Gold limit reached");
     action=RequireExactMethod(controller.GetType(),"Action_AddGold",typeof(void),character.GetType(),typeof(int));
-    args=new object[]{character,Increment};
+    args=new object[]{character,GoldIncrement};
    } else {
     var resources=RequireField(owner.GetType(),"Resources");
     var field=RequireField(resources.FieldType,ResourceNames[code],typeof(int));
