@@ -512,6 +512,7 @@ namespace FrosthavenLan {
       harmony.Patch(AccessTools.DeclaredMethod(header,"Init"),postfix:new HarmonyMethod(typeof(LanItemTransfer),"AfterHeaderInit"));
      } catch(Exception error){ diagnostic("Resource clicks unavailable: "+error); }
     }
+    InstallEnhancementReset(harmony,game,diagnostic);
     harmony.Patch(contract.ExecuteMultiplayerCommand,prefix:new HarmonyMethod(typeof(LanItemTransfer),"BeforeExecuteCommand"));
     harmony.Patch(contract.EquipViewOnShow,prefix:new HarmonyMethod(typeof(LanItemTransfer),"BeforeEquipmentViewShow"));
     harmony.Patch(contract.EquipViewInvTooltip,postfix:new HarmonyMethod(typeof(LanItemTransfer),"AfterTooltipParams"));
@@ -581,6 +582,10 @@ namespace FrosthavenLan {
     active=null;
     contract.Diagnostic("Character item transfer disabled: "+error);
     return true;
+   }
+   if(cmdName==ResetEnhancementSlotCommand){
+    __result=ExecuteEnhancementSlotReset(contract,__instance,__0);
+    return false;
    }
    if(cmdName==ResourceCommand){
     __result=ExecuteResource(contract,__instance,__0);

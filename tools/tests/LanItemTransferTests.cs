@@ -9,6 +9,7 @@ using FHRL;
 using FHGUI;
 using FHGUI.Common.Tooltips;
 using FHGUI.DTO;
+using FHGUI.Elements;
 using FHGUI.Modules;
 using FHGUI.States;
 
@@ -96,7 +97,37 @@ namespace FHRL {
   public OutpostResources Resources;
   public OutpostPhase Phase { get; set; }
  }
+ public sealed class ClassCardDef { public int ClassID; public string Name="Strike",NameLocKey=""; }
+ public struct ClassCardID { public uint ID; }
+ public struct CardEnhancementTypeID { public string ID; }
+ public sealed class EnhacementSlot {
+  public int Effect;
+  public uint SlotIndex;
+  public string AbilityName;
+ }
+ public sealed class CardEnhancementSlotState {
+  public int AbilityIndex {get;set;}
+  public int SlotIndex {get;set;}
+  public EnhacementSlot SlotDef {get;set;}
+  public CardEnhancementTypeID EnhancementID {get;set;}
+ }
+ public sealed class ClassCardState {
+  public ClassCardDef CardDef {get;set;}
+  public ClassCardID CardID {get;set;}
+  public readonly List<CardEnhancementSlotState> EnhancedSlots=new List<CardEnhancementSlotState>();
+  public ClassCardState(uint id,int cls,string name="Strike"){
+   CardID=new ClassCardID{ID=id};
+   CardDef=new ClassCardDef{ClassID=cls,Name=name};
+  }
+ }
+ public sealed class Enhancer {
+  public bool Enabled {get;set;}
+  public List<ClassCardState> Shared;
+  public List<ClassCardState> GetCardModifications(CharacterState hero){return Shared??hero.CardModifications;}
+ }
  public sealed class CharacterState {
+  public int ClassID {get;set;}
+  public List<ClassCardState> CardModifications=new List<ClassCardState>();
   public uint Gold;
   public OutpostResources Resources;
   CharacterID _id;
@@ -153,6 +184,7 @@ namespace FHRL {
   }
  }
  public sealed class CampaignController {
+  public Enhancer EnhancementController {get;set;}
   public OutpostController OutpostController { get { return new OutpostController{State=State.Outpost}; } }
   public sealed class Result {
    public readonly List<CampaignEvent> Events=new List<CampaignEvent>();
@@ -261,6 +293,8 @@ public static class FHMultiplayerUtils {
 }
 
 public sealed class FHMapChoreographer {
+ public static FHMapChoreographer Instance { get; set; }
+ public FHGUI.FHMapView View;
  public MultiplayerGameController Controller;
  public PlayerID CurrentPlayerId;
  public readonly List<string> SubmittedCommands=new List<string>();
@@ -319,6 +353,7 @@ namespace FHGUI {
   public FHMapChoreographer Choreographer { get; set; }
  }
  public sealed class FHMapView {
+  public FHMapViewState CurrentState { get; set; }
   public CampaignController GameController { get; set; }
   public MultiplayerGameController MultiplayerGameController { get; set; }
   public CharacterState SelectedCharacter { get; set; }
@@ -344,6 +379,21 @@ namespace FHGUI.DTO {
  public sealed class CharacterDataDTO {
   public CharacterID CharacterID;
   public string Name;
+ }
+ public sealed class CardDTO {
+  public int Id;
+  public string NameLocKey;
+ }
+ public sealed class CardEnhancementSlotDTO {
+  public int Effect;
+  public uint SlotIndex;
+  public string AbilityName;
+  public bool InUse;
+ }
+ public sealed class CardEnhancementDTO {
+  public string ID;
+  public string NameLocalized;
+  public bool Sloted;
  }
 }
 
@@ -416,9 +466,48 @@ namespace FHGUI.Elements {
     _interactionEvents.OnRightClick(slot.Data);
   }
  }
+ public sealed class FakeClickEvent {
+  public readonly List<Action> Listeners=new List<Action>();
+  public void AddListener(Action listener){Listeners.Add(listener);}
+  public void Invoke(){foreach(var l in Listeners.ToArray())l();}
+ }
+ public sealed class FakeEnhancementButton {
+  public FakeClickEvent onClick { get; private set; }
+  public FakeEnhancementButton(){onClick=new FakeClickEvent();}
+ }
+ public sealed class UICardEnhancementElement {
+  public struct Params {
+   public CardDTO card;
+   public CardEnhancementDTO enhancement;
+   public CardEnhancementSlotDTO slot;
+  }
+  public FakeEnhancementButton m_Button=new FakeEnhancementButton();
+  public Params Data { get; set; }
+  [MethodImpl(MethodImplOptions.NoInlining)]
+  public void InitCache(){GC.KeepAlive(this);}
+ }
 }
 
 namespace FHGUI.States {
+ public class EnhancerViewState:FHMapViewState {}
+ public sealed class GenericModalViewState:FHMapViewState {
+  public string Text;
+  public string Title;
+  public string ConfirmButton;
+  public string CancelButton;
+  public Action<bool> OnResult;
+  public bool CanCancel;
+  public bool IsSyncPoint;
+  public GenericModalViewState(string text,string title,string confirmButton,string cancelButton,Action<bool> onResult,bool canCancel,bool isSyncPoint){
+   Text=text;
+   Title=title;
+   ConfirmButton=confirmButton;
+   CancelButton=cancelButton;
+   OnResult=onResult;
+   CanCancel=canCancel;
+   IsSyncPoint=isSyncPoint;
+  }
+ }
  public sealed class GenericListModalViewState:FHMapViewState {
   public sealed class ListItem {
    public object Item;
@@ -668,6 +757,110 @@ class LanItemTransferTests {
   var harmony=new Harmony("test.frosthaven.lan.itemtransfer");
   LanItemTransfer.Install(harmony,typeof(LanItemTransferTests).Assembly,()=>enabled,diagnostics.Add);
   Require(diagnostics.Count==0,"install succeeds cleanly without diagnostics");
+
+  // 0. Card enhancement slot click reset
+  {
+   var fx=new Fixture();
+   fx.Choreographer.View=fx.View;
+   FHMapChoreographer.Instance=fx.Choreographer;
+   var control=fx.Campaign.EnhancementController=new Enhancer{Enabled=true};
+   var hero=fx.BannerSpear;
+   hero.ClassID=4;
+   var slotDefA=new EnhacementSlot{Effect=1,SlotIndex=0,AbilityName="Attack"};
+   var slotDefB=new EnhacementSlot{Effect=2,SlotIndex=1,AbilityName="Move"};
+   var slotA=new CardEnhancementSlotState{AbilityIndex=0,SlotIndex=0,SlotDef=slotDefA,EnhancementID=new CardEnhancementTypeID{ID="AddOne"}};
+   var slotB=new CardEnhancementSlotState{AbilityIndex=1,SlotIndex=0,SlotDef=slotDefB,EnhancementID=new CardEnhancementTypeID{ID="Jump"}};
+   var card=new ClassCardState(5,4,"Javelin");
+   card.EnhancedSlots.AddRange(new[]{slotA,slotB});
+   var otherClassCard=new ClassCardState(7,3,"Other");
+   otherClassCard.EnhancedSlots.Add(new CardEnhancementSlotState{AbilityIndex=0,SlotIndex=0,SlotDef=slotDefA,EnhancementID=new CardEnhancementTypeID{ID="AddOne"}});
+   hero.CardModifications.Add(card);
+
+   var elem=new UICardEnhancementElement();
+   elem.InitCache();
+   elem.InitCache();
+   Require(elem.m_Button.onClick.Listeners.Count==1,"enhancement element click bound once");
+
+   var cardDto=new CardDTO{Id=5,NameLocKey="CARD_JAVELIN"};
+   GLOOM.LocalizationManager.Translations["CARD_JAVELIN"]="投枪";
+   var slotDtoA=new CardEnhancementSlotDTO{Effect=1,SlotIndex=0,AbilityName="Attack",InUse=true};
+   var enhDtoA=new CardEnhancementDTO{ID="AddOne",NameLocalized="+1",Sloted=true};
+   elem.Data=new UICardEnhancementElement.Params{card=cardDto,slot=slotDtoA,enhancement=enhDtoA};
+
+   // Outside EnhancerViewState -> ignored
+   elem.m_Button.onClick.Invoke();
+   Require(fx.View.CurrentModalState==null,"slot reset only opens in enhancer view");
+
+   fx.View.CurrentState=new EnhancerViewState();
+
+   // Unenhanced slot -> ignored
+   elem.Data=new UICardEnhancementElement.Params{
+    card=cardDto,
+    slot=new CardEnhancementSlotDTO{Effect=1,SlotIndex=0,AbilityName="Attack",InUse=false},
+    enhancement=new CardEnhancementDTO{ID="AddOne",NameLocalized="+1",Sloted=false}
+   };
+   elem.m_Button.onClick.Invoke();
+   Require(fx.View.CurrentModalState==null,"unenhanced slot does not open reset modal");
+
+   // Already-enhanced slot -> opens GenericModalViewState
+   elem.Data=new UICardEnhancementElement.Params{card=cardDto,slot=slotDtoA,enhancement=enhDtoA};
+   elem.m_Button.onClick.Invoke();
+   var modal=fx.View.CurrentModalState as GenericModalViewState;
+   Require(modal!=null&&modal.CanCancel&&!modal.IsSyncPoint,"clicking enhanced slot opens confirmation modal");
+   Require(modal.Title=="重置强化"&&modal.Text.Contains("投枪")&&modal.Text.Contains("+1")&&modal.Text.Contains("当前角色"),
+    "temporary enhancement modal shows localized card, enhancement, and scope");
+
+   // Cancel preserves both slots
+   modal.OnResult(false);
+   fx.View.CurrentModalState=null;
+   Require(card.EnhancedSlots.Count==2&&fx.Choreographer.SubmittedCommands.Count==0,"cancel keeps slot untouched");
+
+   // Clicking the same element again still opens modal, and confirm resets ONLY that slot
+   elem.m_Button.onClick.Invoke();
+   modal=fx.View.CurrentModalState as GenericModalViewState;
+   Require(modal!=null,"re-clicking same enhanced slot opens modal again");
+   modal.OnResult(true);
+   fx.View.CurrentModalState=null;
+   Require(card.EnhancedSlots.Count==1&&card.EnhancedSlots[0]==slotB&&hero.Gold==0,
+    "confirm removes only clicked slot without refunding gold");
+
+   // Shared (permanent) enhancements show class-wide scope and work for remaining slot
+   control.Shared=new List<ClassCardState>{card,otherClassCard};
+   elem.Data=new UICardEnhancementElement.Params{
+    card=cardDto,
+    slot=new CardEnhancementSlotDTO{Effect=2,SlotIndex=1,AbilityName="Move",InUse=true},
+    enhancement=new CardEnhancementDTO{ID="Jump",NameLocalized="跳跃",Sloted=true}
+   };
+   elem.m_Button.onClick.Invoke();
+   modal=fx.View.CurrentModalState as GenericModalViewState;
+   Require(modal!=null&&modal.Text.Contains("同职业"),"permanent enhancement modal notes class-wide scope");
+   modal.OnResult(true);
+   fx.View.CurrentModalState=null;
+   Require(card.EnhancedSlots.Count==0&&otherClassCard.EnhancedSlots.Count==1,"shared reset removes only target slot");
+
+   // Server validation: duplicate reset, other class, disabled enhancer, ownership, out of downtime
+   Action<int,int,int,string> sendReset=(cid,ai,si,eid)=>fx.MpController.ExecuteCommand(new MultiplayerCommand{
+    Name=LanItemTransfer.ResetEnhancementSlotCommand,
+    PlayerID=fx.HostId,
+    Parameters=new object[]{hero.ID,cid,ai,si,eid}
+   });
+   ExpectThrows<FHMultiplayerException>(()=>sendReset(5,1,0,"Jump"),"duplicate slot reset rejected");
+   ExpectThrows<FHMultiplayerException>(()=>sendReset(7,0,0,"AddOne"),"other class card rejected");
+   card.EnhancedSlots.Add(slotA);
+   control.Enabled=false;
+   ExpectThrows<FHMultiplayerException>(()=>sendReset(5,0,0,"AddOne"),"disabled enhancer rejected");
+   control.Enabled=true;
+   fx.CampaignState.Outpost.Phase=OutpostPhase.Event;
+   ExpectThrows<FHMultiplayerException>(()=>sendReset(5,0,0,"AddOne"),"non-downtime slot reset rejected");
+   fx.CampaignState.Outpost.Phase=OutpostPhase.Downtime;
+   fx.MpState.Players.Add(new MultiplayerGameState.Player{ID=fx.GuestId});
+   ExpectThrows<FHMultiplayerException>(()=>fx.MpController.ExecuteCommand(new MultiplayerCommand{
+    Name=LanItemTransfer.ResetEnhancementSlotCommand,
+    PlayerID=fx.GuestId,
+    Parameters=new object[]{hero.ID,5,0,0,"AddOne"}
+   }),"non-owner player rejected");
+   FHMapChoreographer.Instance=null;
+  }
 
   {
    var fx=new Fixture();

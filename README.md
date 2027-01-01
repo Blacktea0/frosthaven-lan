@@ -38,6 +38,8 @@ In LAN campaigns, clients automatically click the sole available confirmation on
 
 During outpost downtime, left-click a resource icon in the top bar to add 10. Gold belongs to the selected character. Lumber, metal and hide also go to that character. The six herbs go to the outpost. In multiplayer, use the same launcher version on every machine. You cannot change another player's assigned character.
 
+At the Enhancer during downtime, click an already-enhanced slot on a card for a character you control to open a confirmation dialog and optionally reset that enhancement. Gold is not refunded. Permanent enhancements affect all characters of that class, while temporary enhancements affect only the selected character.
+
 During LAN card selection, hover over a teammate's portrait on the initiative track after they confirm to preview their two cards. Moving away or canceling confirmation closes the preview. Long rests and incomplete selections are hidden.
 
 ### Screenshots
