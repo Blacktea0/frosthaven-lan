@@ -513,6 +513,7 @@ namespace FrosthavenLan {
      } catch(Exception error){ diagnostic("Resource clicks unavailable: "+error); }
     }
     InstallEnhancementReset(harmony,game,diagnostic);
+    InstallItemBorrow(harmony,game,contract,diagnostic);
     harmony.Patch(contract.ExecuteMultiplayerCommand,prefix:new HarmonyMethod(typeof(LanItemTransfer),"BeforeExecuteCommand"));
     harmony.Patch(contract.EquipViewOnShow,prefix:new HarmonyMethod(typeof(LanItemTransfer),"BeforeEquipmentViewShow"));
     harmony.Patch(contract.EquipViewInvTooltip,postfix:new HarmonyMethod(typeof(LanItemTransfer),"AfterTooltipParams"));
@@ -557,6 +558,7 @@ namespace FrosthavenLan {
     }
    } catch(Exception error){
     active=null;
+    borrowActive=null;
     diagnostic("Character item transfer unavailable: "+error);
    }
   }
@@ -944,6 +946,7 @@ namespace FrosthavenLan {
      contract.ShopViewInvInteractions.GetValue(__instance),
      contract.ShopViewEquipInteractions.GetValue(__instance)
     );
+    if(borrowActive!=null)BindShopBorrowRightClick(contract,__instance,borrowActive.ShopViewShopInteractions);
    } catch(Exception error){
     active=null;
     contract.Diagnostic("Character item transfer shop UI disabled: "+error);
@@ -961,6 +964,7 @@ namespace FrosthavenLan {
      contract.CraftViewInvInteractions.GetValue(__instance),
      null
     );
+    if(borrowActive!=null)BindShopBorrowRightClick(contract,__instance,borrowActive.CraftViewShopInteractions);
    } catch(Exception error){
     active=null;
     contract.Diagnostic("Character item transfer crafting UI disabled: "+error);

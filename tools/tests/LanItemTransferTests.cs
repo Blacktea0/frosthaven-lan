@@ -77,6 +77,10 @@ namespace FHRL {
   public string Name;
   public string NameLocKey;
   public ItemEquipType Type;
+  public uint Quantity=2;
+  public bool CanBePurchased { get; set; }
+  public bool CanBeCrafted { get; set; }
+  public bool CanBeBrewed { get; set; }
  }
  public sealed class DefRepository {
   public Dictionary<ItemID,ItemDef> Items=new Dictionary<ItemID,ItemDef>();
@@ -353,6 +357,7 @@ namespace FHGUI {
   public FHMapChoreographer Choreographer { get; set; }
  }
  public sealed class FHMapView {
+  public FHGUI.Modules.ModulesCatalogue Modules=new FHGUI.Modules.ModulesCatalogue();
   public FHMapViewState CurrentState { get; set; }
   public CampaignController GameController { get; set; }
   public MultiplayerGameController MultiplayerGameController { get; set; }
@@ -375,6 +380,30 @@ namespace FHGUI.DTO {
  public sealed class ItemDataDTO {
   public ItemID ID;
   public string NameLocalized;
+  public uint Quantity=1;
+  public int MaxQuantity=2;
+  public bool CanBuy=true;
+  public bool OwnedInstance;
+  public ItemDataDTO(){}
+  public ItemDataDTO(ItemDef def,uint? overrideCost){
+   ID=def.ID;
+   NameLocalized=def.Name;
+   Quantity=def.Quantity;
+   MaxQuantity=(int)def.Quantity;
+  }
+  public static List<ItemDataDTO> FromItemDefStacked(IEnumerable<ItemDef> items,CharacterState characterState,bool showCost,bool showEquipped,Func<ItemDef,uint> overrideCost){
+   var list=new List<ItemDataDTO>();
+   foreach(var def in items){
+    list.Add(new ItemDataDTO(def,overrideCost==null?(uint?)null:overrideCost(def)));
+   }
+   return list;
+  }
+ }
+ public sealed class BrewableRecipeDTO {
+  public ItemID ID;
+  public ItemDataDTO Potion;
+  public int RemainingCrafts;
+  public bool Hidden;
  }
  public sealed class CharacterDataDTO {
   public CharacterID CharacterID;
@@ -427,6 +456,23 @@ namespace FHGUI.Modules {
   public delegate void OnUIEvent(ItemDataDTO item);
   public OnUIEvent OnRightClick;
  }
+ public sealed class UIAlchemistItemElementInteractionEvents {
+  public delegate void OnUIEvent(UIAlchemistInventoryElement.Params slot);
+  public OnUIEvent OnRightClick;
+ }
+ public sealed class UIAlchemistInventoryElement {
+  public struct Params {
+   public BrewableRecipeDTO RecipeDto;
+   public UIAlchemistItemElementInteractionEvents ElementInteractions;
+  }
+  public FHGUI.Elements.FakeEnhancementButton m_Button=new FHGUI.Elements.FakeEnhancementButton();
+  public Params Data { get; set; }
+  [MethodImpl(MethodImplOptions.NoInlining)]
+  public void Init(Params slotParams){Data=slotParams;}
+ }
+ public sealed class ModulesCatalogue {
+  public FHGUI.Elements.ToastNotificationsContainer ToastNotifications=new FHGUI.Elements.ToastNotificationsContainer();
+ }
  public sealed class UIOutpostEquipmentItemElement {
   public ItemDataDTO Data { get; set; }
   public Action<UIOutpostEquipmentItemElement> _onRightClick;
@@ -466,6 +512,10 @@ namespace FHGUI.Elements {
     _interactionEvents.OnRightClick(slot.Data);
   }
  }
+ public sealed class ToastNotificationsContainer {
+  public readonly List<string> Messages=new List<string>();
+  public void ShowNotification(string notificationText){Messages.Add(notificationText);}
+ }
  public sealed class FakeClickEvent {
   public readonly List<Action> Listeners=new List<Action>();
   public void AddListener(Action listener){Listeners.Add(listener);}
@@ -473,7 +523,8 @@ namespace FHGUI.Elements {
  }
  public sealed class FakeEnhancementButton {
   public FakeClickEvent onClick { get; private set; }
-  public FakeEnhancementButton(){onClick=new FakeClickEvent();}
+  public FakeClickEvent onRightClick { get; private set; }
+  public FakeEnhancementButton(){onClick=new FakeClickEvent();onRightClick=new FakeClickEvent();}
  }
  public sealed class UICardEnhancementElement {
   public struct Params {
@@ -557,11 +608,20 @@ namespace FHGUI.States {
   }
  }
  public sealed class ShopViewState:FHMapViewState {
+  public UIItemElementInteractionEvents _shopElementInteractions=new UIItemElementInteractionEvents();
   public UIItemElementInteractionEvents _heroInventoryElementInteractions=new UIItemElementInteractionEvents();
   public UIItemInteractionEvents _equipmentElementInteractions=new UIItemInteractionEvents();
   public int ShowCount;
   [MethodImpl(MethodImplOptions.NoInlining)]
   public void OnShow(){ShowCount++;}
+  [MethodImpl(MethodImplOptions.NoInlining)]
+  public FHItemTooltip.ItemTooltipParams ShopTooltipParams(ItemDataDTO item){
+   return new FHItemTooltip.ItemTooltipParams{
+    Data=new FHItemTooltip.ItemTooltipData{
+     Hints=new[]{new FHItemTooltip.ItemTooltipHint{Text="Buy",IsAction=true}}
+    }
+   };
+  }
   [MethodImpl(MethodImplOptions.NoInlining)]
   public FHItemTooltip.ItemTooltipParams GetInventoryTooltipParams(ItemDataDTO item){
    return new FHItemTooltip.ItemTooltipParams{
@@ -618,10 +678,19 @@ namespace FHGUI.States {
   }
  }
  public sealed class CraftingViewState:FHMapViewState {
+  public UIItemElementInteractionEvents _shopElementInteractions=new UIItemElementInteractionEvents();
   public UIItemElementInteractionEvents _heroInventoryElementInteractions=new UIItemElementInteractionEvents();
   public int ShowCount;
   [MethodImpl(MethodImplOptions.NoInlining)]
   public void OnShow(){ShowCount++;}
+  [MethodImpl(MethodImplOptions.NoInlining)]
+  public FHItemTooltip.ItemTooltipParams ShopTooltipParams(ItemDataDTO item){
+   return new FHItemTooltip.ItemTooltipParams{
+    Data=new FHItemTooltip.ItemTooltipData{
+     Hints=new[]{new FHItemTooltip.ItemTooltipHint{Text="Craft",IsAction=true}}
+    }
+   };
+  }
   [MethodImpl(MethodImplOptions.NoInlining)]
   public FHItemTooltip.ItemTooltipParams InventoryTooltipParams(ItemDataDTO item){
    return new FHItemTooltip.ItemTooltipParams{
@@ -629,6 +698,41 @@ namespace FHGUI.States {
      Hints=new[]{new FHItemTooltip.ItemTooltipHint{Text="Equip",IsAction=true}}
     }
    };
+  }
+ }
+ public sealed class AlchemistViewState:FHMapViewState {
+  public UIAlchemistItemElementInteractionEvents _alchemistInventoryElementInteractions=new UIAlchemistItemElementInteractionEvents();
+  public int ShowCount;
+  [MethodImpl(MethodImplOptions.NoInlining)]
+  public void OnShow(){ShowCount++;}
+  [MethodImpl(MethodImplOptions.NoInlining)]
+  public FHItemTooltip.ItemTooltipHint[] RecipeTooltipHints(BrewableRecipeDTO item){
+   return new[]{new FHItemTooltip.ItemTooltipHint{Text="Brew",IsAction=true}};
+  }
+ }
+}
+
+namespace FHGUI.Services {
+ public class FHMapViewService {
+  public FHMapView _view;
+ }
+ public sealed class ItemViewService:FHMapViewService {
+  public bool IsTravellingMerchant { get; set; }
+  public List<ItemDataDTO> StockItems=new List<ItemDataDTO>();
+  public uint OverrideGoldCost(ItemDef item,CharacterState character){return 20;}
+  [MethodImpl(MethodImplOptions.NoInlining)]
+  public List<ItemDataDTO> GetPurchasableItems(CharacterState character,bool isInCharacterCreation){
+   return new List<ItemDataDTO>(StockItems);
+  }
+ }
+ public sealed class CraftingViewService:FHMapViewService {
+  public List<ItemDataDTO> StockItems=new List<ItemDataDTO>();
+  public ItemDataDTO FillItemCraftCost(ItemDef itemDef,CharacterState character){
+   return new ItemDataDTO(itemDef,null);
+  }
+  [MethodImpl(MethodImplOptions.NoInlining)]
+  public List<ItemDataDTO> GetCraftableItems(CharacterState character,bool stacked){
+   return new List<ItemDataDTO>(StockItems);
   }
  }
 }
@@ -664,6 +768,9 @@ class LanItemTransferTests {
   public readonly EditCharacterViewState EditView=new EditCharacterViewState();
   public readonly ShopViewState ShopView=new ShopViewState();
   public readonly CraftingViewState CraftView=new CraftingViewState();
+  public readonly AlchemistViewState AlchemistView=new AlchemistViewState();
+  public readonly FHGUI.Services.ItemViewService ItemService=new FHGUI.Services.ItemViewService();
+  public readonly FHGUI.Services.CraftingViewService CraftService=new FHGUI.Services.CraftingViewService();
 
   public readonly ItemDef Boots, Sword, Shield, Dagger, Potion;
   public readonly CharacterState BannerSpear, Blinkblade, RosterDrifter, RetiredDeathwalker, CreatingGeminate;
@@ -671,11 +778,11 @@ class LanItemTransferTests {
   public readonly PlayerID GuestId=new PlayerID(2);
 
   public Fixture(){
-   Boots=new ItemDef{ID=new ItemID(1),Name="Boots of Speed",NameLocKey="ITEM_BOOTS",Type=ItemEquipType.Feet};
-   Sword=new ItemDef{ID=new ItemID(2),Name="Crude Spear",NameLocKey="ITEM_SPEAR",Type=ItemEquipType.OneHandWeapon};
-   Shield=new ItemDef{ID=new ItemID(3),Name="Heater Shield",NameLocKey="ITEM_SHIELD",Type=ItemEquipType.OneHandWeapon};
-   Dagger=new ItemDef{ID=new ItemID(4),Name="Iron Dagger",NameLocKey="ITEM_DAGGER",Type=ItemEquipType.OneHandWeapon};
-   Potion=new ItemDef{ID=new ItemID(5),Name="Healing Potion",NameLocKey="ITEM_POTION",Type=ItemEquipType.SmallItem};
+   Boots=new ItemDef{ID=new ItemID(1),Name="Boots of Speed",NameLocKey="ITEM_BOOTS",Type=ItemEquipType.Feet,Quantity=2,CanBePurchased=true};
+   Sword=new ItemDef{ID=new ItemID(2),Name="Crude Spear",NameLocKey="ITEM_SPEAR",Type=ItemEquipType.OneHandWeapon,Quantity=2,CanBeCrafted=true};
+   Shield=new ItemDef{ID=new ItemID(3),Name="Heater Shield",NameLocKey="ITEM_SHIELD",Type=ItemEquipType.OneHandWeapon,Quantity=2,CanBePurchased=true};
+   Dagger=new ItemDef{ID=new ItemID(4),Name="Iron Dagger",NameLocKey="ITEM_DAGGER",Type=ItemEquipType.OneHandWeapon,Quantity=1,CanBeCrafted=true};
+   Potion=new ItemDef{ID=new ItemID(5),Name="Healing Potion",NameLocKey="ITEM_POTION",Type=ItemEquipType.SmallItem,Quantity=2,CanBeBrewed=true};
    foreach(var item in new[]{Boots,Sword,Shield,Dagger,Potion})Repo.Items[item.ID]=item;
 
    var spearClass=new CharacterClassDef{Name="BannerSpear",ClassName="CLASS_SPEAR"};
@@ -732,6 +839,10 @@ class LanItemTransferTests {
    ShopView.Choreographer=Choreographer;
    CraftView.View=View;
    CraftView.Choreographer=Choreographer;
+   AlchemistView.View=View;
+   AlchemistView.Choreographer=Choreographer;
+   ItemService._view=View;
+   CraftService._view=View;
   }
 
   public MultiplayerGameController.Result Transfer(CharacterID from,CharacterID to,ItemID item,PlayerID? actor=null){
@@ -1264,6 +1375,126 @@ class LanItemTransferTests {
    fx.View.CurrentModalState=null;
    container.Init(null,3,2,3,2,null,null);
    Require(swordSlot._onRightClick==null,"equipment container Init with null interactions leaves right-click unbound");
+  }
+
+  // 5c. Item borrowing from idle/roster characters in Shop, Crafting, and Alchemist
+  {
+   var fx=new Fixture();
+   I2.Loc.LocalizationManager.CurrentLanguageCode="zh-CN";
+   AudioControllerUtils.PlayedSounds.Clear();
+
+   // Roster character holds Boots (equipped, purchasable), Sword (tucked, craftable), and Potion (tucked, brewable).
+   // Active party teammate Blinkblade holds Shield (purchasable) and Dagger (craftable).
+   fx.RosterDrifter.EquipedItemIDs.Add(fx.Boots.ID);
+   fx.RosterDrifter.TuckedItemIDs.Add(fx.Sword.ID);
+   fx.RosterDrifter.TuckedItemIDs.Add(fx.Potion.ID);
+   fx.Blinkblade.TuckedItemIDs.Add(fx.Shield.ID);
+   fx.Blinkblade.TuckedItemIDs.Add(fx.Dagger.ID);
+
+   // Shop list supplements out-of-stock purchasable items (both roster-held Boots and party-held Shield) with Quantity=0
+   fx.ItemService.StockItems.Clear();
+   var shopItems=fx.ItemService.GetPurchasableItems(fx.BannerSpear,false);
+   Require(shopItems.Count==2,"shop supplements out-of-stock purchasable items held by other characters");
+   var shopBoots=shopItems.Single(d=>d.ID.Equals(fx.Boots.ID));
+   var shopShield=shopItems.Single(d=>d.ID.Equals(fx.Shield.ID));
+   Require(shopBoots.Quantity==0&&shopBoots.MaxQuantity==2&&!shopBoots.CanBuy,"supplemented shop Boots marked Quantity=0, MaxQuantity=2, CanBuy=false");
+   Require(shopShield.Quantity==0&&shopShield.MaxQuantity==2&&!shopShield.CanBuy,"supplemented shop Shield marked Quantity=0, MaxQuantity=2, CanBuy=false");
+
+   // Character creation and travelling merchant do not supplement out-of-stock items
+   Require(fx.ItemService.GetPurchasableItems(fx.BannerSpear,true).Count==0,"character creation shop does not supplement out-of-stock items");
+   fx.ItemService.IsTravellingMerchant=true;
+   Require(fx.ItemService.GetPurchasableItems(fx.BannerSpear,false).Count==0,"travelling merchant does not supplement out-of-stock items");
+   fx.ItemService.IsTravellingMerchant=false;
+
+   // Crafting list supplements out-of-stock craftable items (Sword on roster, Dagger in party) without duplicating in-stock items
+   fx.CraftService.StockItems.Clear();
+   fx.CraftService.StockItems.Add(new ItemDataDTO{ID=fx.Sword.ID,NameLocalized="粗糙长矛",Quantity=1,MaxQuantity=2,CanBuy=true});
+   var craftItems=fx.CraftService.GetCraftableItems(fx.BannerSpear,true);
+   Require(craftItems.Count==2,"crafting keeps in-stock Sword and supplements out-of-stock Dagger");
+   Require(craftItems.Single(d=>d.ID.Equals(fx.Sword.ID)).Quantity==1,"in-stock crafting item is not duplicated or overwritten");
+   Require(craftItems.Single(d=>d.ID.Equals(fx.Dagger.ID)).Quantity==0,"out-of-stock crafting item supplemented with Quantity=0");
+
+   // Shop tooltip: roster-held item shows borrow hint even when in stock (2B) and when out of stock
+   var inStockBootsDto=new ItemDataDTO{ID=fx.Boots.ID,NameLocalized="疾行靴",Quantity=1,MaxQuantity=2};
+   var inStockTip=fx.ShopView.ShopTooltipParams(inStockBootsDto);
+   Require(inStockTip.Data.Hints.Length==2&&inStockTip.Data.Hints[1].IsAction&&inStockTip.Data.Hints[1].Text=="<sprite name=RightKey> 借用","in-stock shop item held by roster shows borrow hint");
+
+   // Shop tooltip: out-of-stock item held only by active party shows "队伍中已用完" non-action hint (1B)
+   var usedUpShieldDto=new ItemDataDTO{ID=fx.Shield.ID,NameLocalized="鸢盾",Quantity=0,MaxQuantity=2};
+   var usedUpTip=fx.ShopView.ShopTooltipParams(usedUpShieldDto);
+   Require(usedUpTip.Data.Hints.Length==2&&!usedUpTip.Data.Hints[1].IsAction&&usedUpTip.Data.Hints[1].Text=="队伍中已用完（持有者：Bram）","out-of-stock item held only by party shows used-up hint");
+
+   // In-stock item held only by active party shows neither borrow nor used-up hint
+   var inStockShieldDto=new ItemDataDTO{ID=fx.Shield.ID,NameLocalized="鸢盾",Quantity=1,MaxQuantity=2};
+   Require(fx.ShopView.ShopTooltipParams(inStockShieldDto).Data.Hints.Length==1,"in-stock item held only by party shows no extra hint");
+
+   // Shop right-click binds once and borrows from roster character (including equipped item), showing success toast
+   fx.ShopView.OnShow();
+   fx.ShopView.OnShow();
+   Require(fx.ShopView._shopElementInteractions.OnRightClick!=null&&fx.ShopView._shopElementInteractions.OnRightClick.GetInvocationList().Length==1,"shop catalog right-click bound once");
+   fx.ShopView._shopElementInteractions.OnRightClick(new UIOutpostItemElement{ItemID=fx.Boots.ID,ItemData=shopBoots,IsEmpty=false});
+   Require(fx.View.PushedModals.Count==1,"shop right-click on roster-held item opens borrow modal");
+   var borrowModal=(GenericListModalViewState)fx.View.PushedModals[0];
+   Require(borrowModal.Title=="借取装备"&&borrowModal.ConfirmButton=="借取","borrow modal title and confirm localized");
+   Require(borrowModal.Items.Count==1&&borrowModal.Items[0].Text.Contains("Cora")&&borrowModal.Items[0].Text.Contains("[待命]")&&borrowModal.Items[0].Text.Contains("[已装备]"),"borrow modal lists only roster holder with equipped tag");
+   fx.View.CurrentModalState=null;
+   borrowModal.OnResult(borrowModal.Items[0]);
+   Require(!fx.RosterDrifter.EquipedItemIDs.Contains(fx.Boots.ID)&&fx.BannerSpear.TuckedItemIDs.Contains(fx.Boots.ID),"confirming borrow transfers equipped item from roster character to selected character");
+   Require(fx.View.Modules.ToastNotifications.Messages.Count==1&&fx.View.Modules.ToastNotifications.Messages[0].Contains("Cora")&&fx.View.Modules.ToastNotifications.Messages[0].Contains("Boots of Speed"),"borrow success displays toast with source character and item name");
+
+   // Right-click on out-of-stock item held only by active party does NOT open modal and shows used-up toast
+   fx.ShopView._shopElementInteractions.OnRightClick(new UIOutpostItemElement{ItemID=fx.Shield.ID,ItemData=usedUpShieldDto,IsEmpty=false});
+   Require(fx.View.PushedModals.Count==1,"out-of-stock party-only item does not open borrow modal");
+   Require(fx.View.Modules.ToastNotifications.Messages.Count==2&&fx.View.Modules.ToastNotifications.Messages[1]=="「鸢盾」在队伍中已用完（持有者：Bram）","out-of-stock party-only item shows used-up toast on right-click");
+
+   // Crafting right-click borrows in-stock item from roster character (2B) and shows toast
+   fx.CraftView.OnShow();
+   fx.CraftView.OnShow();
+   Require(fx.CraftView._shopElementInteractions.OnRightClick!=null&&fx.CraftView._shopElementInteractions.OnRightClick.GetInvocationList().Length==1,"crafting catalog right-click bound once");
+   var inStockSwordDto=new ItemDataDTO{ID=fx.Sword.ID,NameLocalized="粗糙长矛",Quantity=1,MaxQuantity=2};
+   fx.CraftView._shopElementInteractions.OnRightClick(new UIOutpostItemElement{ItemID=fx.Sword.ID,ItemData=inStockSwordDto,IsEmpty=false});
+   Require(fx.View.PushedModals.Count==2,"crafting right-click on in-stock roster-held item opens borrow modal");
+   var craftBorrowModal=(GenericListModalViewState)fx.View.PushedModals[1];
+   fx.View.CurrentModalState=null;
+   craftBorrowModal.OnResult(craftBorrowModal.Items[0]);
+   Require(!fx.RosterDrifter.TuckedItemIDs.Contains(fx.Sword.ID)&&fx.BannerSpear.TuckedItemIDs.Contains(fx.Sword.ID),"crafting borrow transfers item from roster character");
+   Require(fx.View.Modules.ToastNotifications.Messages.Count==3&&fx.View.Modules.ToastNotifications.Messages[2]=="已从 Cora 借取「粗糙长矛」","crafting borrow success shows zh-CN toast");
+
+   // Alchemist tooltip + FHButton.onRightClick wiring borrows potion from roster character
+   fx.AlchemistView.OnShow();
+   fx.AlchemistView.OnShow();
+   Require(fx.AlchemistView._alchemistInventoryElementInteractions.OnRightClick!=null&&fx.AlchemistView._alchemistInventoryElementInteractions.OnRightClick.GetInvocationList().Length==1,"alchemist right-click bound once");
+   var potionRecipe=new BrewableRecipeDTO{
+    ID=fx.Potion.ID,
+    Potion=new ItemDataDTO{ID=fx.Potion.ID,NameLocalized="治疗药水",Quantity=0,MaxQuantity=2},
+    RemainingCrafts=0,
+    Hidden=false
+   };
+   var hiddenRecipe=new BrewableRecipeDTO{ID=fx.Potion.ID,Potion=potionRecipe.Potion,RemainingCrafts=0,Hidden=true};
+   var alchHints=fx.AlchemistView.RecipeTooltipHints(potionRecipe);
+   Require(alchHints.Length==2&&alchHints[1].IsAction&&alchHints[1].Text=="<sprite name=RightKey> 借用","alchemist recipe tooltip appends borrow hint");
+   Require(fx.AlchemistView.RecipeTooltipHints(hiddenRecipe).Length==1,"hidden alchemist recipe omits borrow hint");
+
+   var alchEl=new UIAlchemistInventoryElement();
+   alchEl.Init(new UIAlchemistInventoryElement.Params{RecipeDto=potionRecipe,ElementInteractions=fx.AlchemistView._alchemistInventoryElementInteractions});
+   alchEl.Init(new UIAlchemistInventoryElement.Params{RecipeDto=potionRecipe,ElementInteractions=fx.AlchemistView._alchemistInventoryElementInteractions});
+   Require(alchEl.m_Button.onRightClick.Listeners.Count==1,"pooled alchemist element binds FHButton.onRightClick only once");
+   alchEl.m_Button.onRightClick.Invoke();
+   Require(fx.View.PushedModals.Count==3,"alchemist FHButton.onRightClick opens borrow modal");
+   var alchBorrowModal=(GenericListModalViewState)fx.View.PushedModals[2];
+   fx.View.CurrentModalState=null;
+   alchBorrowModal.OnResult(alchBorrowModal.Items[0]);
+   Require(!fx.RosterDrifter.TuckedItemIDs.Contains(fx.Potion.ID)&&fx.BannerSpear.TuckedItemIDs.Contains(fx.Potion.ID),"alchemist borrow transfers potion from roster character");
+   Require(fx.View.Modules.ToastNotifications.Messages.Count==4&&fx.View.Modules.ToastNotifications.Messages[3]=="已从 Cora 借取「治疗药水」","alchemist borrow success shows zh-CN toast");
+
+   // Right-click on out-of-stock item already owned by selected character shows already-owned toast
+   fx.ShopView._shopElementInteractions.OnRightClick(new UIOutpostItemElement{
+    ItemID=fx.Boots.ID,
+    ItemData=new ItemDataDTO{ID=fx.Boots.ID,NameLocalized="疾行靴",Quantity=0,MaxQuantity=2},
+    IsEmpty=false
+   });
+   Require(fx.View.PushedModals.Count==3,"already-owned out-of-stock item does not open borrow modal");
+   Require(fx.View.Modules.ToastNotifications.Messages.Count==5&&fx.View.Modules.ToastNotifications.Messages[4]=="Ayla 已拥有「疾行靴」","already-owned out-of-stock item shows toast");
   }
 
   // 6. Stock commands pass through and localization resolution works

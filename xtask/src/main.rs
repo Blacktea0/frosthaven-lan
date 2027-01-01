@@ -118,6 +118,7 @@ fn build(root: &Path) -> Result<()> {
                 "managed/LanCampaignConfirmation.cs",
                 "managed/LanRespecPerks.cs",
                 "managed/LanItemTransfer.cs",
+                "managed/LanItemBorrow.cs",
                 "managed/LanResourceClicks.cs",
                 "managed/LanEnhancementReset.cs",
                 "managed/LanTeamCards.cs",
@@ -207,6 +208,7 @@ fn test_managed(root: &Path) -> Result<()> {
                 .arg(format!("/r:{}", root.join("target/0Harmony.dll").display()));
         }
         if test == "LanItemTransferTests" {
+            compiler.arg(root.join(r"managed\LanItemBorrow.cs"));
             compiler.arg(root.join(r"managed\LanResourceClicks.cs"));
             compiler.arg(root.join(r"managed\LanEnhancementReset.cs"));
         }
