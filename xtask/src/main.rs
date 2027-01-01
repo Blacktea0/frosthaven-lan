@@ -118,6 +118,10 @@ fn build(root: &Path) -> Result<()> {
                 "managed/LanCampaignConfirmation.cs",
                 "managed/LanRespecPerks.cs",
                 "managed/LanItemTransfer.cs",
+                "managed/LanResourceClicks.cs",
+                "managed/LanCardReset.cs",
+                "managed/LanMerchantStock.cs",
+                "managed/LanTeamCards.cs",
                 "managed/LanText.cs",
                 "managed/LanCopy.cs",
                 "managed/LanUi.cs",
@@ -182,6 +186,8 @@ fn test_managed(root: &Path) -> Result<()> {
         ("LanCampaignConfirmationTests", "LanCampaignConfirmation"),
         ("LanRespecPerksTests", "LanRespecPerks"),
         ("LanItemTransferTests", "LanItemTransfer"),
+        ("LanMerchantStockTests", "LanMerchantStock"),
+        ("LanTeamCardsTests", "LanTeamCards"),
     ] {
         let output = root.join(format!("target/{test}.exe"));
         let mut compiler = Command::new(&csc);
@@ -202,11 +208,17 @@ fn test_managed(root: &Path) -> Result<()> {
                 .arg(root.join(r"managed\LanText.cs"))
                 .arg(format!("/r:{}", root.join("target/0Harmony.dll").display()));
         }
+        if test == "LanItemTransferTests" {
+            compiler.arg(root.join(r"managed\LanResourceClicks.cs"));
+            compiler.arg(root.join(r"managed\LanCardReset.cs"));
+        }
         if test == "LanChannelsTests"
             || test == "LanAvatarQualityTests"
             || test == "LanCampaignConfirmationTests"
             || test == "LanRespecPerksTests"
             || test == "LanItemTransferTests"
+            || test == "LanMerchantStockTests"
+            || test == "LanTeamCardsTests"
             || test == "PatchDiscoveryTests"
         {
             compiler.arg(format!("/r:{}", root.join("target/0Harmony.dll").display()));

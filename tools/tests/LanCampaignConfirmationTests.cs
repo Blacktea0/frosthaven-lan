@@ -23,7 +23,11 @@ namespace FHRL {
   }
  }
  public class MultiplayerGameController {
-  public class Result {}
+  public enum Action { None,AllPlayersReady }
+  public class Result {
+   public Action Action {get;set;}
+   public string ReadyCheckID {get;set;}
+  }
  }
 }
 
@@ -90,6 +94,8 @@ namespace FHGUI {
   public MultiplayerGameState.Player Player { get { return MultiplayerGameState.Players[PlayerID]; } }
   public FHMapChoreographer Choreographer;
   public int Refreshes;
+  public bool OwnsCheck;
+  public bool IsReadyCheckOwnedByVisibleState(string id){return OwnsCheck;}
   [MethodImpl(MethodImplOptions.NoInlining)] public void LateUpdate(){GC.KeepAlive(this);}
   public void RefreshView(bool immediate){Refreshes++;}
  }
@@ -148,10 +154,16 @@ namespace FHGUI.States {
  }
 }
 
+public class FakeClient {
+ public List<object> _pendingCommands=new List<object>();
+ public System.Collections.Concurrent.ConcurrentQueue<object> _queuedCommands=new System.Collections.Concurrent.ConcurrentQueue<object>();
+}
 public class FHMapChoreographer {
+ public FakeClient GameClient {get;private set;}
+ public int Orphans;
  public readonly FHMapView View;
  public int Finishes, Confirmations, Cancellations;
- public FHMapChoreographer(FHMapView view){View=view;}
+ public FHMapChoreographer(FHMapView view){View=view;GameClient=new FakeClient();}
 
  static class Readiness {
   internal static bool IsUnready(MultiplayerGameState.Player player){return !player.Ready&&player.IsParticipant;}
@@ -177,6 +189,9 @@ public class FHMapChoreographer {
   if(command=="FinishReadyCheck"){
    View.MultiplayerGameState.ReadyCheckID=null;
    Finishes++;
+  } else if(command=="CancelReadyCheck"){
+   View.MultiplayerGameState.ReadyCheckID=null;
+   Orphans++;
   } else if(command=="SetReady"){
    View.Player.Ready=(bool)parameters[1];
    if(!View.Player.Ready)Cancellations++;
@@ -350,6 +365,63 @@ class LanCampaignConfirmationTests {
    var originalClock=LanCampaignConfirmation.NowMs;
    LanCampaignConfirmation.NowMs=()=>nowMs;
    try {
+    var slow=GuestInParty(1,3);
+    var prompt=new DistributionViewState(slow);
+    slow.CurrentModalState=prompt;
+    var client=slow.Choreographer.GameClient;
+    client._pendingCommands.Add("SetReady");
+    slow.LateUpdate();
+    Require(!slow.Player.Ready,"a pending event confirmation blocks speculative distribution readiness");
+    client._pendingCommands.Clear();
+    client._queuedCommands.Enqueue("NextPhase");
+    slow.LateUpdate();
+    Require(!slow.Player.Ready,"wait for queued host state before opening a distribution check");
+    object queued;
+    client._queuedCommands.TryDequeue(out queued);
+    slow.LateUpdate();
+    Require(slow.Player.Ready&&slow.Choreographer.Confirmations==1,"confirm once after the queue drains");
+    client._pendingCommands.Add("StartReadyCheck");
+    prompt.DistributionModule.DoneButton.interactable=true;
+    prompt.DistributionModule.DoneButton.UserClick();
+    Require(slow.Player.Ready&&slow.Choreographer.Cancellations==0,"no speculative withdrawal behind a pending start");
+
+    var delayed=Campaign(true);
+    var map=delayed.Choreographer;
+    var complete=new Result{Action=MultiplayerGameController.Action.AllPlayersReady,ReadyCheckID=Distribution};
+    delayed.MultiplayerGameState.ReadyCheckID=Distribution;
+    delayed.LateUpdate();
+    nowMs+=4000;
+    delayed.LateUpdate();
+    Require(map.Orphans==0,"never cancel before a real completion");
+    delayed.MultiplayerGameState.ReadyCheckID=null;
+    map.ProcessGameResult(complete,false);
+    delayed.MultiplayerGameState.ReadyCheckID=Distribution;
+    delayed.MultiplayerGameState.Players[1].Ready=true;
+    delayed.LateUpdate();
+    nowMs+=2999;
+    delayed.LateUpdate();
+    Require(map.Orphans==0,"wait for the distribution UI to settle");
+    nowMs++;
+    delayed.LateUpdate();
+    delayed.LateUpdate();
+    Require(map.Orphans==1&&map.Finishes==0&&!delayed.Player.Ready&&delayed.MultiplayerGameState.ReadyCheckID==null,
+     "cancel a late orphan once without forcing readiness or finishing a second time");
+    map.ProcessGameResult(complete,false);
+    delayed.MultiplayerGameState.ReadyCheckID=Distribution;
+    delayed.LateUpdate();
+    delayed.OwnsCheck=true;
+    nowMs+=4000;
+    delayed.LateUpdate();
+    Require(map.Orphans==1,"a new visible distribution owns its confirmation");
+    delayed.OwnsCheck=false;
+    delayed.MultiplayerGameState.ReadyCheckID=null;
+    map.ProcessGameResult(complete,false);
+    delayed.MultiplayerGameState.ReadyCheckID="SYNC=EVENT_COMPLETE";
+    delayed.LateUpdate();
+    nowMs+=4000;
+    delayed.LateUpdate();
+    Require(map.Orphans==1,"other checks are never canceled");
+    nowMs=1000;
     // 4-player relay: guests queue behind earlier guests and proceed immediately once earlier guests confirm.
     var g1=GuestInParty(1,4);
     var g2=GuestInParty(2,4);

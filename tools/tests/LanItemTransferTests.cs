@@ -80,10 +80,40 @@ namespace FHRL {
  public sealed class DefRepository {
   public Dictionary<ItemID,ItemDef> Items=new Dictionary<ItemID,ItemDef>();
  }
+ public struct OutpostResources {
+  public int Lumber, Metal, Hide, Arrowvine, Axenut, Corpsecap, Flamefruit, Rockroot, Snowthistle;
+  public void Add(OutpostResources delta){
+   Lumber+=delta.Lumber; Metal+=delta.Metal; Hide+=delta.Hide;
+   Arrowvine+=delta.Arrowvine; Axenut+=delta.Axenut; Corpsecap+=delta.Corpsecap;
+   Flamefruit+=delta.Flamefruit; Rockroot+=delta.Rockroot; Snowthistle+=delta.Snowthistle;
+  }
+ }
+ public sealed class OutpostController {
+  public OutpostState State;
+  public void Action_AddResources(OutpostResources delta){State.Resources.Add(delta);}
+ }
  public sealed class OutpostState {
+  public OutpostResources Resources;
   public OutpostPhase Phase { get; set; }
  }
+ public class CardDef { public int ClassID; public string Name="Strike",NameLocKey=""; }
+ public class CardKey { public uint ID; }
+ public class CardState {
+  public CardDef CardDef {get;set;}
+  public CardKey CardID {get;set;}
+  public readonly List<int> EnhancedSlots=new List<int>{1,2};
+  public CardState(uint id,int cls){CardID=new CardKey{ID=id};CardDef=new CardDef{ClassID=cls};}
+ }
+ public class Enhancer {
+  public bool Enabled {get;set;}
+  public List<CardState> Shared;
+  public List<CardState> GetCardModifications(CharacterState hero){return Shared??hero.CardModifications;}
+ }
  public sealed class CharacterState {
+  public int ClassID {get;set;}
+  public List<CardState> CardModifications=new List<CardState>();
+  public uint Gold;
+  public OutpostResources Resources;
   CharacterID _id;
   CharacterClassDef _classDef;
   public DefRepository Repo;
@@ -138,6 +168,8 @@ namespace FHRL {
   }
  }
  public sealed class CampaignController {
+  public Enhancer EnhancementController {get;set;}
+  public OutpostController OutpostController { get { return new OutpostController{State=State.Outpost}; } }
   public sealed class Result {
    public readonly List<CampaignEvent> Events=new List<CampaignEvent>();
   }
@@ -150,6 +182,8 @@ namespace FHRL {
   public Result EndResult(){var r=currentResult;currentResult=null;return r;}
  }
  public sealed class CharacterController {
+  public void Action_AddGold(CharacterState character,int amount){character.Gold+=(uint)amount;}
+  public void Action_AddResources(CharacterState character,OutpostResources delta){character.Resources.Add(delta);}
   public CampaignController Campaign;
   public readonly List<CharacterState> UpdatedPersonalQuests=new List<CharacterState>();
   public readonly List<CharacterState> SmallItemLimitChecks=new List<CharacterState>();
@@ -301,6 +335,7 @@ namespace FHGUI {
   public FHMapChoreographer Choreographer { get; set; }
  }
  public sealed class FHMapView {
+  public FHMapViewState CurrentState {get;set;}
   public CampaignController GameController { get; set; }
   public MultiplayerGameController MultiplayerGameController { get; set; }
   public CharacterState SelectedCharacter { get; set; }
@@ -401,6 +436,7 @@ namespace FHGUI.Elements {
 }
 
 namespace FHGUI.States {
+ public class EnhancerViewState:FHMapViewState {}
  public sealed class GenericListModalViewState:FHMapViewState {
   public sealed class ListItem {
    public object Item;
@@ -650,6 +686,104 @@ class LanItemTransferTests {
   var harmony=new Harmony("test.frosthaven.lan.itemtransfer");
   LanItemTransfer.Install(harmony,typeof(LanItemTransferTests).Assembly,()=>enabled,diagnostics.Add);
   Require(diagnostics.Count==0,"install succeeds cleanly without diagnostics");
+
+  {
+   var fx=new Fixture();
+   var control=fx.Campaign.EnhancementController=new Enhancer{Enabled=true};
+   var hero=fx.BannerSpear;
+   hero.ClassID=4;
+   var a=new CardState(5,4);
+   var b=new CardState(6,4);
+   var other=new CardState(7,3);
+   hero.CardModifications.AddRange(new[]{a,b});
+   Action show=()=>LanItemTransfer.ShowCardReset(fx.View,fx.Choreographer);
+   show();
+   Require(fx.View.CurrentModalState==null,"reset only in enhancer");
+   fx.View.CurrentState=new EnhancerViewState();
+   show();
+   var modal=(GenericListModalViewState)fx.View.CurrentModalState;
+   Require(modal.Items.Count==2&&modal.Text.Contains("当前角色"),"personal enhancement list");
+   modal.OnResult(null);
+   Require(a.EnhancedSlots.Count==2,"cancel preserves slots");
+   modal.OnResult(modal.Items[0]);
+   Require(a.EnhancedSlots.Count==0&&b.EnhancedSlots.Count==2&&hero.Gold==0,"only selected card reset");
+   control.Shared=new List<CardState>{b,other};
+   fx.View.CurrentModalState=null;
+   show();
+   modal=(GenericListModalViewState)fx.View.CurrentModalState;
+   Require(modal.Items.Count==1&&modal.Text.Contains("职业"),"shared enhancement class filter");
+   Action<int> reset=id=>fx.MpController.ExecuteCommand(new MultiplayerCommand{
+    Name=LanItemTransfer.ResetCardCommand,PlayerID=fx.HostId,Parameters=new object[]{hero.ID,id,2}
+   });
+   ExpectThrows<FHMultiplayerException>(()=>reset(7),"other class rejected");
+   control.Enabled=false;
+   ExpectThrows<FHMultiplayerException>(()=>reset(6),"locked enhancer rejected");
+   control.Enabled=true;
+   reset(6);
+   Require(b.EnhancedSlots.Count==0&&other.EnhancedSlots.Count==2,"shared reset scoped to card");
+   ExpectThrows<FHMultiplayerException>(()=>reset(6),"duplicate reset rejected");
+  }
+  {
+   var fx=new Fixture();
+   string[] fields={"Lumber","Metal","Hide","Arrowvine","Axenut","Corpsecap","Flamefruit","Rockroot","Snowthistle"};
+   Action<int,int> click=(code,button)=>LanItemTransfer.SubmitResource(fx.View,fx.Choreographer,code,button);
+   click(0,1); click(0,2);
+   Require(fx.Choreographer.SubmittedCommands.Count==0,"ignore non-left clicks");
+   click(0,0); click(0,0);
+   Require(fx.BannerSpear.Gold==20&&fx.Blinkblade.Gold==0,"only selected character gets gold");
+   for(int i=0;i<fields.Length;i++){
+    var field=typeof(OutpostResources).GetField(fields[i]);
+    for(int n=1;n<=2;n++){
+     click(1+i,0);
+     Require((int)field.GetValue(fx.CampaignState.Outpost.Resources)==(i>=3?10*n:0),"shared "+fields[i]);
+     Require((int)field.GetValue(fx.BannerSpear.Resources)==(i<3?10*n:0),"personal "+fields[i]);
+    }
+   }
+   Require(fx.MpController.PostProcessedCommands.Count==20,"one campaign result per left click");
+   fx.MpState.Players.Add(new MultiplayerGameState.Player{ID=fx.GuestId});
+   fx.View.IsSoloGame=false;
+   fx.View.SelectedCharacter=fx.Blinkblade;
+   click(0,0);
+   Require(fx.Blinkblade.Gold==0,"cannot click another player's character");
+   Action<int> send=code=>fx.MpController.ExecuteCommand(new MultiplayerCommand{
+    Name=LanItemTransfer.ResourceCommand,PlayerID=fx.HostId,Parameters=new object[]{code,fx.Blinkblade.ID}
+   });
+   ExpectThrows<FHMultiplayerException>(()=>send(0),"server enforces ownership");
+   foreach(int invalid in new[]{-1,10,20})ExpectThrows<FHMultiplayerException>(()=>send(invalid),"unknown resource");
+   fx.View.PlayerID=fx.Choreographer.CurrentPlayerId=fx.GuestId;
+   click(0,0);
+   Require(fx.Blinkblade.Gold==10,"guest controls assigned character");
+   fx.CampaignState.Outpost.Phase=OutpostPhase.Event;
+   click(4,0);
+   ExpectThrows<FHMultiplayerException>(()=>send(4),"reject stale downtime command");
+   Require(fx.CampaignState.Outpost.Resources.Arrowvine==20,"no change outside downtime");
+  }
+
+  // Queue both players' intents before either sees an updated total.
+  // The game drains the server queue serially, then clients replay pending commands.
+  foreach(bool guestFirst in new[]{false,true}){
+   var fx=new Fixture();
+   fx.MpState.Players.Add(new MultiplayerGameState.Player{ID=fx.GuestId});
+   var pending=new List<MultiplayerCommand>();
+   for(int i=0;i<100;i++){
+    foreach(var player in new[]{fx.HostId,fx.GuestId}){
+     pending.Add(new MultiplayerCommand{
+      Name=LanItemTransfer.ResourceCommand,PlayerID=player,Parameters=new object[]{4}
+     });
+    }
+   }
+   if(guestFirst)pending.Reverse();
+   var outpost=fx.CampaignState.Outpost;
+   outpost.Resources.Arrowvine=7;
+   outpost.Resources.Axenut=3;
+   var before=outpost.Resources;
+   fx.MpController.ExecuteCommand(pending[1]);
+   Require(outpost.Resources.Arrowvine==17,"local prediction adds ten");
+   outpost.Resources=before;
+   foreach(var command in pending)fx.MpController.ExecuteCommand(command);
+   Require(outpost.Resources.Arrowvine==2007&&outpost.Resources.Axenut==3,
+    "interleaved herb commands accumulate after prediction rollback, guest first: "+guestFirst);
+  }
 
   // 1. Tucked item transfer between InParty characters
   {

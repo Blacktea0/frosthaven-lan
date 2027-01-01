@@ -36,6 +36,14 @@ The game uses **UDP 30000** for multiplayer. Make sure your firewall allows traf
 
 In LAN campaigns, clients automatically click the sole available confirmation on an encounter or distribution screen once. After an allocation changes, the client restores its automatic confirmation when the allocation is valid again. Clicking again to withdraw disables automatic confirmation for that allocation. When an encounter offers multiple options or a client can edit the distribution, the client chooses and confirms manually. The host still confirms through the game's usual multiplayer flow.
 
+During outpost downtime, left-click a resource icon in the top bar to add 10. Gold belongs to the selected character. Lumber, metal and hide also go to that character. The six herbs go to the outpost. In multiplayer, use the same launcher version on every machine. You cannot change another player's assigned character.
+
+After the last copy of an unlocked item is bought or crafted, other characters can still buy it at the merchant or craft it at the workshop, respectively. Each character can own only one copy. Prices, trading allowances, required materials and component items still apply. Discovered potions remain brewable after their shared stock runs out. Herb costs, building requirements and the one-copy rule still apply. Selling surplus copies does not increase the original stock.
+
+At the Enhancer during downtime, select a character you control, right-click the gold icon in the header, select an enhanced card and confirm. This removes all enhancements on that card without refunding gold. Permanent enhancements are shared across the class. Temporary enhancements affect only the selected character. No list opens when there are no eligible cards.
+
+During LAN card selection, hover over a teammate's portrait on the initiative track after they confirm to preview their two cards. Moving away or canceling confirmation closes the preview. Long rests and incomplete selections are hidden.
+
 ### Screenshots
 
 The multiplayer notification prompts the host to share their LAN IPv4 address with friends.
