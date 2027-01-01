@@ -377,13 +377,21 @@ namespace FHGUI {
 }
 
 namespace FHGUI.DTO {
+ public sealed class ItemCraftCostDTO {}
+ public sealed class ResourceCostDTO {
+  public ItemCraftCostDTO Source;
+  public ResourceCostDTO(ItemCraftCostDTO craftCost){Source=craftCost;}
+ }
  public sealed class ItemDataDTO {
   public ItemID ID;
   public string NameLocalized;
   public uint Quantity=1;
   public int MaxQuantity=2;
+  public bool ShowCost;
   public bool CanBuy=true;
   public bool OwnedInstance;
+  public ItemCraftCostDTO CraftCost;
+  public ResourceCostDTO ResourceCost;
   public ItemDataDTO(){}
   public ItemDataDTO(ItemDef def,uint? overrideCost){
    ID=def.ID;
@@ -394,7 +402,9 @@ namespace FHGUI.DTO {
   public static List<ItemDataDTO> FromItemDefStacked(IEnumerable<ItemDef> items,CharacterState characterState,bool showCost,bool showEquipped,Func<ItemDef,uint> overrideCost){
    var list=new List<ItemDataDTO>();
    foreach(var def in items){
-    list.Add(new ItemDataDTO(def,overrideCost==null?(uint?)null:overrideCost(def)));
+    var dto=new ItemDataDTO(def,overrideCost==null?(uint?)null:overrideCost(def));
+    dto.ShowCost=showCost;
+    list.Add(dto);
    }
    return list;
   }
@@ -721,14 +731,16 @@ namespace FHGUI.Services {
   public List<ItemDataDTO> StockItems=new List<ItemDataDTO>();
   public uint OverrideGoldCost(ItemDef item,CharacterState character){return 20;}
   [MethodImpl(MethodImplOptions.NoInlining)]
-  public List<ItemDataDTO> GetPurchasableItems(CharacterState character,bool isInCharacterCreation){
+  public IEnumerable<ItemDataDTO> GetPurchasableItems(CharacterState character,bool stacked){
    return new List<ItemDataDTO>(StockItems);
   }
  }
  public sealed class CraftingViewService:FHMapViewService {
   public List<ItemDataDTO> StockItems=new List<ItemDataDTO>();
   public ItemDataDTO FillItemCraftCost(ItemDef itemDef,CharacterState character){
-   return new ItemDataDTO(itemDef,null);
+   var dto=new ItemDataDTO(itemDef,null);
+   dto.CraftCost=new ItemCraftCostDTO();
+   return dto;
   }
   [MethodImpl(MethodImplOptions.NoInlining)]
   public List<ItemDataDTO> GetCraftableItems(CharacterState character,bool stacked){
@@ -1391,19 +1403,20 @@ class LanItemTransferTests {
    fx.Blinkblade.TuckedItemIDs.Add(fx.Shield.ID);
    fx.Blinkblade.TuckedItemIDs.Add(fx.Dagger.ID);
 
-   // Shop list supplements out-of-stock purchasable items (both roster-held Boots and party-held Shield) with Quantity=0
+   // Shop list supplements out-of-stock purchasable items (both roster-held Boots and party-held Shield) with Quantity=0,
+   // including when stacked=true (as called by ShopViewState.GetParams).
    fx.ItemService.StockItems.Clear();
-   var shopItems=fx.ItemService.GetPurchasableItems(fx.BannerSpear,false);
-   Require(shopItems.Count==2,"shop supplements out-of-stock purchasable items held by other characters");
+   var shopItems=fx.ItemService.GetPurchasableItems(fx.BannerSpear,true).ToList();
+   Require(shopItems.Count==2,"shop supplements out-of-stock purchasable items held by other characters when stacked=true");
    var shopBoots=shopItems.Single(d=>d.ID.Equals(fx.Boots.ID));
    var shopShield=shopItems.Single(d=>d.ID.Equals(fx.Shield.ID));
-   Require(shopBoots.Quantity==0&&shopBoots.MaxQuantity==2&&!shopBoots.CanBuy,"supplemented shop Boots marked Quantity=0, MaxQuantity=2, CanBuy=false");
+   Require(shopBoots.Quantity==0&&shopBoots.MaxQuantity==2&&!shopBoots.CanBuy&&shopBoots.ShowCost,"supplemented shop Boots marked Quantity=0, MaxQuantity=2, CanBuy=false, ShowCost=true");
    Require(shopShield.Quantity==0&&shopShield.MaxQuantity==2&&!shopShield.CanBuy,"supplemented shop Shield marked Quantity=0, MaxQuantity=2, CanBuy=false");
 
-   // Character creation and travelling merchant do not supplement out-of-stock items
-   Require(fx.ItemService.GetPurchasableItems(fx.BannerSpear,true).Count==0,"character creation shop does not supplement out-of-stock items");
+   // Character creation (PartyState=CreationProcess) and travelling merchant do not supplement out-of-stock items
+   Require(fx.ItemService.GetPurchasableItems(fx.CreatingGeminate,true).Count()==0,"character creation shop does not supplement out-of-stock items");
    fx.ItemService.IsTravellingMerchant=true;
-   Require(fx.ItemService.GetPurchasableItems(fx.BannerSpear,false).Count==0,"travelling merchant does not supplement out-of-stock items");
+   Require(fx.ItemService.GetPurchasableItems(fx.BannerSpear,true).Count()==0,"travelling merchant does not supplement out-of-stock items");
    fx.ItemService.IsTravellingMerchant=false;
 
    // Crafting list supplements out-of-stock craftable items (Sword on roster, Dagger in party) without duplicating in-stock items
@@ -1412,7 +1425,9 @@ class LanItemTransferTests {
    var craftItems=fx.CraftService.GetCraftableItems(fx.BannerSpear,true);
    Require(craftItems.Count==2,"crafting keeps in-stock Sword and supplements out-of-stock Dagger");
    Require(craftItems.Single(d=>d.ID.Equals(fx.Sword.ID)).Quantity==1,"in-stock crafting item is not duplicated or overwritten");
-   Require(craftItems.Single(d=>d.ID.Equals(fx.Dagger.ID)).Quantity==0,"out-of-stock crafting item supplemented with Quantity=0");
+   var craftDagger=craftItems.Single(d=>d.ID.Equals(fx.Dagger.ID));
+   Require(craftDagger.Quantity==0&&craftDagger.ShowCost&&craftDagger.ResourceCost!=null,"out-of-stock crafting item supplemented with Quantity=0, ShowCost=true, and ResourceCost");
+   Require(fx.CraftService.GetCraftableItems(fx.CreatingGeminate,true).Count==1,"character creation crafting does not supplement out-of-stock items");
 
    // Shop tooltip: roster-held item shows borrow hint even when in stock (2B) and when out of stock
    var inStockBootsDto=new ItemDataDTO{ID=fx.Boots.ID,NameLocalized="疾行靴",Quantity=1,MaxQuantity=2};

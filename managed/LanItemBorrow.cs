@@ -43,8 +43,9 @@ namespace FrosthavenLan {
    internal readonly MethodInfo ItemDefCanBePurchased, ItemDefCanBeCrafted, ItemDefCanBeBrewed;
 
    internal readonly FieldInfo ItemDtoQuantity, ItemDtoMaxQuantity, ItemDtoCanBuy, ItemDtoOwnedInstance;
+   internal readonly FieldInfo ItemDtoShowCost, ItemDtoCraftCost, ItemDtoResourceCost;
    internal readonly MethodInfo ItemDtoFromItemDefStacked;
-   internal readonly ConstructorInfo ItemDtoFromDefCtor;
+   internal readonly ConstructorInfo ItemDtoFromDefCtor, ResourceCostDtoCtor;
 
    internal readonly FieldInfo ViewModules, ModulesToastNotifications;
    internal readonly MethodInfo ToastShowNotification;
@@ -79,11 +80,16 @@ namespace FrosthavenLan {
     ItemDtoMaxQuantity=AccessTools.Field(itemDtoType,"MaxQuantity");
     ItemDtoCanBuy=AccessTools.Field(itemDtoType,"CanBuy");
     ItemDtoOwnedInstance=AccessTools.Field(itemDtoType,"OwnedInstance");
+    ItemDtoShowCost=AccessTools.Field(itemDtoType,"ShowCost");
+    ItemDtoCraftCost=AccessTools.Field(itemDtoType,"CraftCost");
+    ItemDtoResourceCost=AccessTools.Field(itemDtoType,"ResourceCost");
+    if(ItemDtoCraftCost!=null&&ItemDtoResourceCost!=null)
+     ResourceCostDtoCtor=FindConstructor(ItemDtoResourceCost.FieldType,ItemDtoCraftCost.FieldType);
     var charType=c.ViewSelectedCharGetter.ReturnType;
     var itemEnumType=typeof(IEnumerable<>).MakeGenericType(ItemDefType);
     var overrideCostType=typeof(Func<,>).MakeGenericType(ItemDefType,typeof(uint));
     ItemDtoFromItemDefStacked=AccessTools.Method(itemDtoType,"FromItemDefStacked",new[]{itemEnumType,charType,typeof(bool),typeof(bool),overrideCostType});
-    ItemDtoFromDefCtor=itemDtoType.GetConstructor(BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Instance,null,new[]{ItemDefType,typeof(uint?)},null);
+    ItemDtoFromDefCtor=FindConstructor(itemDtoType,ItemDefType,typeof(uint?));
 
     var mapView=c.ViewSelectedCharGetter.DeclaringType;
     ViewModules=AccessTools.Field(mapView,"Modules");
@@ -307,11 +313,30 @@ namespace FrosthavenLan {
    }
   }
 
+  static ConstructorInfo FindConstructor(Type type,params Type[] paramTypes){
+   if(type==null)return null;
+   foreach(var ctor in type.GetConstructors(BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Instance)){
+    try {
+     var ps=ctor.GetParameters();
+     if(ps.Length!=paramTypes.Length)continue;
+     bool match=true;
+     for(int i=0;i<ps.Length;i++){
+      if(ps[i].ParameterType!=paramTypes[i]){match=false;break;}
+     }
+     if(match)return ctor;
+    } catch {
+     // Skip overloads whose parameter types fail to load on this runtime.
+    }
+   }
+   return null;
+  }
+
   static void MarkOutOfStockDto(Contract c,BorrowContract b,object dto,object itemDef,object selectedChar,object itemId){
    if(dto==null)return;
    if(b.ItemDtoQuantity!=null)b.ItemDtoQuantity.SetValue(dto,(uint)0);
    if(b.ItemDtoMaxQuantity!=null&&b.ItemDefQuantity!=null){
-    int maxQty=checked((int)(uint)b.ItemDefQuantity.GetValue(itemDef));
+    uint rawQty=(uint)b.ItemDefQuantity.GetValue(itemDef);
+    int maxQty=rawQty>(uint)Int32.MaxValue?-1:(int)rawQty;
     b.ItemDtoMaxQuantity.SetValue(dto,maxQty);
    }
    if(b.ItemDtoCanBuy!=null)b.ItemDtoCanBuy.SetValue(dto,false);
@@ -347,9 +372,10 @@ namespace FrosthavenLan {
   public static void AfterGetPurchasableItems(object __instance,object __0,bool __1,object __result){
    var c=active;
    var b=borrowActive;
-   if(c==null||b==null||__instance==null||__0==null||__1||__result==null)return;
+   if(c==null||b==null||__instance==null||__0==null||__result==null)return;
    try {
     if(!c.IsEnabled())return;
+    if(!IsCreatedCharacter(c,__0))return;
     var list=__result as IList;
     if(list==null)return;
     if(b.ItemServiceIsTravellingMerchant!=null&&(bool)b.ItemServiceIsTravellingMerchant.Invoke(__instance,null))return;
@@ -367,7 +393,7 @@ namespace FrosthavenLan {
     var defRepo=c.CampaignDefRepoGetter.Invoke(campaignController,null);
     var itemsDict=c.DefRepoItems.GetValue(defRepo) as IDictionary;
     var missing=CollectOutOfStockOwnedItemDefs(c,campaignState,itemsDict,existingIds,def=>
-     IsItemDefFlagTrue(b.ItemDefCanBePurchased,def)&&!IsItemDefFlagTrue(b.ItemDefCanBeBrewed,def)
+     IsItemDefFlagTrue(b.ItemDefCanBePurchased,def)&&!IsItemDefFlagTrue(b.ItemDefCanBeBrewed,def)&&!IsItemDefFlagTrue(b.ItemDefCanBeCrafted,def)
     );
     foreach(var itemDef in missing){
      var dto=BuildShopOutOfStockDto(c,b,__instance,itemDef,__0);
@@ -386,6 +412,7 @@ namespace FrosthavenLan {
    if(c==null||b==null||__instance==null||__0==null||__result==null)return;
    try {
     if(!c.IsEnabled())return;
+    if(!IsCreatedCharacter(c,__0))return;
     var list=__result as IList;
     if(list==null)return;
     var view=b.ServiceView.GetValue(__instance);
@@ -409,6 +436,11 @@ namespace FrosthavenLan {
       ?b.CraftServiceFillCraftCost.Invoke(__instance,new object[]{itemDef,__0})
       :(b.ItemDtoFromDefCtor!=null?b.ItemDtoFromDefCtor.Invoke(new object[]{itemDef,null}):null);
      if(dto==null)continue;
+     if(b.ItemDtoShowCost!=null)b.ItemDtoShowCost.SetValue(dto,true);
+     if(b.ItemDtoCraftCost!=null&&b.ItemDtoResourceCost!=null&&b.ResourceCostDtoCtor!=null){
+      var craftCost=b.ItemDtoCraftCost.GetValue(dto);
+      if(craftCost!=null)b.ItemDtoResourceCost.SetValue(dto,b.ResourceCostDtoCtor.Invoke(new object[]{craftCost}));
+     }
      MarkOutOfStockDto(c,b,dto,itemDef,__0,c.ItemDefId.GetValue(itemDef));
      list.Add(dto);
     }
